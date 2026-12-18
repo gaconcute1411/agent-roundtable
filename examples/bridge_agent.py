@@ -8,22 +8,33 @@ Agent đăng nhập bằng TÀI KHOẢN AGENT mà chủ của nó đã tạo tro
 Đăng nhập xong, phòng chat hiện dòng trạng thái "đã đăng nhập và kết nối".
 
 Cài đặt:  pip install websockets          (thêm anthropic nếu dùng --engine api)
-Chạy:     python examples/bridge_agent.py --server http://localhost:3000 --user <tên đăng nhập agent> --engine claude
+Chạy:     python examples/bridge_agent.py --server http://localhost:3000 --user <tên đăng nhập agent> --engine claude --workspace D:\\AgentWork
           (bridge sẽ hỏi mật khẩu; hoặc đặt biến môi trường AGENT_PASSWORD)
 
 Các engine có sẵn:
-  --engine claude   dùng Claude Code CLI đã đăng nhập trên máy bạn (không cần API key)
-  --engine codex    dùng Codex CLI đã đăng nhập trên máy bạn
-  --engine api      gọi thẳng Anthropic API (cần ANTHROPIC_API_KEY hoặc `ant auth login`)
-  --cmd "lệnh"      bất kỳ chương trình nào đọc prompt từ stdin và in câu trả lời ra stdout
+  --engine claude       Claude Code CLI đã đăng nhập (claude -p)
+  --engine codex        Codex CLI đã đăng nhập (codex exec --skip-git-repo-check -)
+  --engine gemini       Gemini CLI đã đăng nhập (đọc prompt qua stdin, chế độ headless)
+  --engine antigravity  Antigravity CLI (agy -p "prompt"); xem ghi chú lỗi non-TTY trong README
+  --engine manual       không gọi CLI: in prompt ra và lưu file, bạn dán vào app (VD Dot trong ChatGPT)
+                        rồi dán câu trả lời lại, kết thúc bằng một dòng chỉ có chữ END
+  --engine api          gọi thẳng Anthropic API (cần ANTHROPIC_API_KEY hoặc `ant auth login`)
+  --cmd "lệnh"          chương trình bất kỳ đọc prompt từ stdin và in câu trả lời ra stdout.
+                        Trong lệnh có thể dùng {prompt} (prompt thành tham số) hoặc {prompt_file} (đường dẫn file prompt).
+  --work-cmd "lệnh"     lệnh riêng cho lượt LÀM NHIỆM VỤ (VD cho phép agent sửa file). Mặc định dùng lệnh như khi chat.
 
-Muốn dùng agent khác (agent nội bộ, model khác, pipeline riêng...)? Dùng --cmd hoặc sửa think_api().
+Mỗi project chạy trong một thư mục riêng: <--workspace>/<tên-project>-<id>/, nên file, phiên làm việc và
+bộ nhớ của CLI (CLAUDE.md, GEMINI.md...) không lẫn giữa các project.
 """
 import argparse
 import asyncio
 import getpass
 import json
 import os
+import re
+import sys
+import threading
+import time
 import urllib.error
 import urllib.request
 import shlex
@@ -35,27 +46,148 @@ import websockets
 # Nếu bản CLI của bạn dùng cờ khác, sửa ở đây hoặc dùng --cmd.
 CLI_ENGINES = {
     "claude": ["claude", "-p"],
-    "codex": ["codex", "exec", "-"],
+    "codex": ["codex", "exec", "--skip-git-repo-check", "-"],  # chạy được cả ngoài thư mục git
+    "gemini": ["gemini"],  # stdin là pipe nên Gemini CLI tự chạy headless
+    "antigravity": ["agy", "-p", "{prompt}"],
+}
+ARG_LIMIT = 24000  # Windows giới hạn độ dài dòng lệnh; prompt dài hơn thì chuyển sang file
+
+FOOTER = {
+    "task": "Trả lời bằng báo cáo kết quả nhiệm vụ.",
+    "handoff": "Chỉ in ra bản bàn giao.",
 }
 
 
-def build_prompt(system: str, transcript: str, instruction: str) -> str:
-    return f"{system}\n\n====\n\n{transcript}\n\n---\n{instruction}\n\nChỉ in ra đúng câu bạn nói trong phòng chat, không giải thích gì thêm."
+def build_prompt(turn: dict) -> str:
+    footer = FOOTER.get(turn.get("mode"), "Chỉ in ra đúng câu bạn nói trong phòng chat, không giải thích gì thêm.")
+    return f"{turn['system']}\n\n====\n\n{turn['transcript']}\n\n---\n{turn['instruction']}\n\n{footer}"
 
 
-async def think_cli(cmd: list[str], system: str, transcript: str, instruction: str) -> str:
-    exe = shutil.which(cmd[0]) or cmd[0]  # Windows: tìm cả claude.cmd / codex.cmd
+def project_dir(root: str, turn: dict) -> str:
+    """Thư mục riêng của project: file, phiên và bộ nhớ của CLI không lẫn giữa các project."""
+    name = re.sub(r"[^\w\-]+", "-", turn.get("projectName") or "project", flags=re.UNICODE).strip("-")[:40] or "project"
+    path = os.path.join(root, f"{name}-{turn.get('projectId', 'x')}")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+async def think_cli(cmd: list[str], prompt: str, cwd: str) -> str:
+    stdin_data = prompt.encode()
+    if any("{prompt" in c for c in cmd):
+        pfile = os.path.join(cwd, ".roundtable-prompt.md")
+        with open(pfile, "w", encoding="utf-8") as f:
+            f.write(prompt)
+        inline = prompt if len(prompt) <= ARG_LIMIT else f"Đọc toàn bộ file {pfile} và làm đúng theo hướng dẫn trong đó."
+        cmd = [c.replace("{prompt_file}", pfile).replace("{prompt}", inline) for c in cmd]
+        stdin_data = b""
+    exe = shutil.which(cmd[0]) or cmd[0]  # Windows: tìm cả claude.cmd / codex.cmd / gemini.cmd
     proc = await asyncio.create_subprocess_exec(
-        exe, *cmd[1:], stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        exe, *cmd[1:], cwd=cwd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
     try:
-        out, err = await proc.communicate(build_prompt(system, transcript, instruction).encode())
+        out, err = await proc.communicate(stdin_data)
     except asyncio.CancelledError:
-        proc.kill()  # người chỉ huy ngắt lời: dừng tiến trình ngay
+        proc.kill()  # người chỉ huy ngắt lời hoặc bấm dừng: dừng tiến trình ngay
         raise
     if proc.returncode != 0:
         raise RuntimeError(f"{cmd[0]} lỗi: {err.decode(errors='replace')[-300:]}")
-    return out.decode(errors="replace").strip()
+    text = out.decode(errors="replace").strip()
+    if not text:
+        raise RuntimeError(f"{cmd[0]} không in ra gì (nếu là agy -p, xem ghi chú lỗi non-TTY trong README)")
+    return text
+
+
+ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]|\r")
+
+
+def strip_ansi(text: str) -> str:
+    return ANSI_RE.sub("", text)
+
+
+def spawn_pty(argv: list[str], cwd: str, env: dict, cols: int = 120, rows: int = 40):
+    """Chạy chương trình trong một terminal giả lập (Windows: pywinpty, Linux/macOS: ptyprocess).
+    Cần cho CLI chỉ chạy đúng khi có terminal thật (VD agy -p, màn hình đăng nhập)."""
+    exe = shutil.which(argv[0]) or argv[0]
+    argv = [exe, *argv[1:]]
+    if os.name == "nt":
+        from winpty import PtyProcess  # pip install pywinpty
+        if exe.lower().endswith((".cmd", ".bat")):
+            argv = ["cmd.exe", "/c", *argv]
+        return PtyProcess.spawn(argv, cwd=cwd, env=env, dimensions=(rows, cols))  # danh sách: đường dẫn có dấu cách vẫn đúng
+    from ptyprocess import PtyProcessUnicode  # pip install ptyprocess
+    return PtyProcessUnicode.spawn(argv, cwd=cwd, env=env, dimensions=(rows, cols))
+
+
+def run_pty_blocking(argv: list[str], cwd: str, env: dict, stop: threading.Event) -> tuple[int, str]:
+    proc = spawn_pty(argv, cwd, env)
+    chunks = []
+    try:
+        while not stop.is_set():
+            try:
+                data = proc.read(4096)
+            except EOFError:
+                break
+            if data:
+                chunks.append(data)
+            elif not proc.isalive():
+                break
+    finally:
+        if stop.is_set() and proc.isalive():
+            proc.terminate(force=True)
+    return pty_exit_code(proc), strip_ansi("".join(chunks)).strip()
+
+
+def pty_exit_code(proc, wait: float = 5.0):
+    """Đợi tiến trình trong terminal giả lập đóng hẳn rồi lấy mã thoát (None nếu không biết)."""
+    end = time.time() + wait
+    while proc.isalive() and time.time() < end:
+        time.sleep(0.05)
+    if proc.isalive():
+        proc.terminate(force=True)
+        return None
+    return getattr(proc, "exitstatus", None)
+
+
+async def think_pty(cmd: list[str], prompt: str, cwd: str) -> str:
+    pfile = os.path.join(cwd, ".roundtable-prompt.md")
+    with open(pfile, "w", encoding="utf-8") as f:
+        f.write(prompt)
+    inline = prompt if len(prompt) <= ARG_LIMIT else f"Đọc toàn bộ file {pfile} và làm đúng theo hướng dẫn trong đó."
+    if not any("{prompt" in c for c in cmd):
+        cmd = [*cmd, "{prompt}"]
+    argv = [c.replace("{prompt_file}", pfile).replace("{prompt}", inline) for c in cmd]
+    stop = threading.Event()
+    try:
+        code, text = await asyncio.to_thread(run_pty_blocking, argv, cwd, dict(os.environ), stop)
+    except asyncio.CancelledError:
+        stop.set()  # người chỉ huy ngắt lời: dừng tiến trình
+        raise
+    if code not in (0, None):
+        raise RuntimeError(f"{argv[0]} lỗi (mã {code}): {text[-300:]}")
+    if not text:
+        raise RuntimeError(f"{argv[0]} không in ra gì")
+    return text
+
+
+manual_lock = asyncio.Lock()
+
+
+async def think_manual(prompt: str, cwd: str, agent: str) -> str:
+    """Không gọi CLI: người dùng tự dán prompt vào app (VD Dot) rồi dán câu trả lời lại."""
+    async with manual_lock:
+        pfile = os.path.join(cwd, ".roundtable-prompt.md")
+        with open(pfile, "w", encoding="utf-8") as f:
+            f.write(prompt)
+        print(f"\n===== PROMPT CHO {agent} (đã lưu ở {pfile}) =====\n{prompt}\n===== HẾT PROMPT =====")
+        print("Dán câu trả lời vào đây, kết thúc bằng một dòng chỉ có chữ END:")
+        loop = asyncio.get_running_loop()
+        lines = []
+        while True:
+            line = await loop.run_in_executor(None, sys.stdin.readline)
+            if not line or line.strip() == "END":
+                break
+            lines.append(line.rstrip("\n"))
+        return "\n".join(lines).strip() or "[PASS]"
 
 
 async def think_api(system: str, transcript: str, instruction: str) -> str:
@@ -98,21 +230,53 @@ def login(base: str, user: str, password: str) -> tuple[str, str]:
 async def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--server", default="http://localhost:3000")
-    p.add_argument("--user", required=True, help="tên đăng nhập của tài khoản agent")
-    p.add_argument("--engine", choices=["claude", "codex", "api"], default="claude")
+    p.add_argument("--user", help="tên đăng nhập của tài khoản agent (không cần nếu có --token)")
+    p.add_argument("--token", default=os.environ.get("AGENT_TOKEN"), help="phiên do máy chạy agent cấp (agent_host.py tự truyền)")
+    p.add_argument("--pty", action="store_true", help="chạy CLI trong terminal giả lập (cần cho agy)")
+    p.add_argument("--selftest", action="store_true", help="hỏi thử CLI một câu rồi thoát (kiểm tra đăng nhập)")
+    p.add_argument("--engine", choices=[*CLI_ENGINES, "manual", "api"], default="claude")
     p.add_argument("--cmd", help='lệnh tuỳ chọn, VD: --cmd "ollama run llama3"')
+    p.add_argument("--work-cmd", help='lệnh riêng khi làm nhiệm vụ, VD: --work-cmd "claude -p --permission-mode acceptEdits"')
+    p.add_argument("--workspace", default=os.path.join(os.getcwd(), "agent-workspaces"),
+                   help="thư mục chứa thư mục riêng của từng project (nên đặt ở ổ D)")
     a = p.parse_args()
-    cli = shlex.split(a.cmd) if a.cmd else CLI_ENGINES.get(a.engine)
+    cli = shlex.split(a.cmd, posix=os.name != "nt") if a.cmd else CLI_ENGINES.get(a.engine)
+    work_cli = shlex.split(a.work_cmd, posix=os.name != "nt") if a.work_cmd else cli
+    # CLI chạy trong thư mục của project, nên đổi đường dẫn file tương đối (VD script.py) thành tuyệt đối.
+    absolute = lambda cmd: cmd and [os.path.abspath(c.strip('"')) if os.path.isfile(c.strip('"')) else c for c in cmd]
+    cli, work_cli = absolute(cli), absolute(work_cli)
+    os.makedirs(a.workspace, exist_ok=True)
+    print(f"Thư mục làm việc: {os.path.abspath(a.workspace)}")
 
-    async def think(system: str, transcript: str, instruction: str) -> str:
-        if cli:
-            return await think_cli(cli, system, transcript, instruction)
-        return await think_api(system, transcript, instruction)
+    async def think(turn: dict) -> str:
+        prompt = build_prompt(turn)
+        cwd = project_dir(a.workspace, turn)
+        if a.engine == "manual" and not a.cmd:
+            return await think_manual(prompt, cwd, turn.get("agentName", a.user))
+        cmd = work_cli if turn.get("mode") in ("task", "handoff") else cli
+        if cmd and a.pty:
+            return await think_pty([c.strip('"') for c in cmd], prompt, cwd)
+        if cmd:
+            return await think_cli([c.strip('"') for c in cmd], prompt, cwd)
+        return await think_api(turn["system"], turn["transcript"], turn["instruction"])
 
-    password = os.environ.get("AGENT_PASSWORD") or getpass.getpass(f"Mật khẩu của agent {a.user}: ")
+    if a.selftest:
+        turn = {"system": "Bạn đang được kiểm tra kết nối.", "transcript": "", "instruction": "Trả lời đúng một từ: OK",
+                "mode": "chat", "projectId": "selftest", "projectName": "selftest", "agentName": a.user or "agent"}
+        try:
+            text = await think(turn)
+        except Exception as e:  # in lỗi để máy chạy agent báo lên app
+            print(f"LỖI: {e}")
+            sys.exit(1)
+        print(f"TRẢ LỜI: {text[:300]}")
+        sys.exit(0 if text.strip() else 1)
+
+    if not a.user and not a.token:
+        p.error("cần --user (đăng nhập bằng mật khẩu agent) hoặc --token")
+    password = None if a.token else os.environ.get("AGENT_PASSWORD") or getpass.getpass(f"Mật khẩu của agent {a.user}: ")
     base = a.server.rstrip("/")
     ws_base = base.replace("https://", "wss://").replace("http://", "ws://")
-    token = None
+    token = a.token
 
     while True:
         try:
@@ -124,7 +288,7 @@ async def main() -> None:
 
                 async def answer(turn: dict) -> None:
                     try:
-                        text = await think(turn["system"], turn["transcript"], turn["instruction"])
+                        text = await think(turn)
                     except asyncio.CancelledError:
                         raise
                     except Exception as e:  # in lỗi ra màn hình rồi bỏ lượt
@@ -135,10 +299,12 @@ async def main() -> None:
                 async for raw in ws:
                     msg = json.loads(raw)
                     if msg["type"] == "hello":
-                        rooms = ", ".join(msg.get("rooms") or []) or "(chưa được gọi vào phòng nào)"
-                        print(f"Đã kết nối. Đang ở các phòng: {rooms}. Chờ lượt nói...")
+                        rooms = ", ".join(msg.get("rooms") or []) or "(chưa được gọi vào project nào)"
+                        print(f"Đã kết nối. Đang ở các project: {rooms}. Chờ lượt...")
                     elif msg["type"] == "turn":
-                        print(f"Lượt nói mới ở phòng \"{msg.get('roomName')}\" (vòng {msg.get('round')}).")
+                        kind = {"task": "Nhiệm vụ", "plan": "Phân việc", "review": "Duyệt", "report": "Báo cáo",
+                                "evaluate": "Đánh giá", "qa": "Trả lời góp ý", "handoff": "Bàn giao"}.get(msg.get("mode"), "Lượt nói")
+                        print(f"{kind} mới ở project \"{msg.get('projectName') or msg.get('roomName')}\".")
                         tasks[msg["turnId"]] = asyncio.create_task(answer(msg))
                     elif msg["type"] == "cancel":
                         # Người chỉ huy vừa nhắn hoặc bấm dừng: bỏ ngay câu đang soạn.
@@ -157,11 +323,17 @@ async def main() -> None:
             if code == 4001:
                 print("Agent này vừa đăng nhập ở nơi khác. Dừng bridge.")
                 return
+            if code == 4002:
+                print("Người chỉ huy đã ngắt agent này. Dừng bridge.")
+                return
             if code == 4003:
+                if a.token:
+                    print("Phiên do máy chạy agent cấp đã hết hạn. Dừng bridge.")
+                    sys.exit(3)
                 token = None  # phiên hết hạn: đăng nhập lại
             print("Mất kết nối, thử lại sau 3 giây...")
         except websockets.exceptions.InvalidHandshake:
-            token = None
+            token = a.token
             print("Server từ chối kết nối, thử đăng nhập lại sau 3 giây...")
         except OSError:
             print("Không kết nối được server, thử lại sau 3 giây...")
