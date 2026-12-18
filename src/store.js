@@ -9,8 +9,8 @@ export class Store {
     fs.mkdirSync(dir, { recursive: true });
     this.data = fs.existsSync(this.file)
       ? JSON.parse(fs.readFileSync(this.file, "utf8"))
-      : { users: {}, agents: {}, rooms: {}, sessions: {} };
-    for (const k of ["users", "agents", "rooms", "sessions"]) this.data[k] ??= {};
+      : { users: {}, agents: {}, rooms: {}, sessions: {}, hosts: {} };
+    for (const k of ["users", "agents", "rooms", "sessions", "hosts"]) this.data[k] ??= {};
     this.timer = null;
   }
 
