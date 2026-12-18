@@ -1,5 +1,5 @@
 // Service worker tối giản: cho phép cài app, và mở được giao diện khi mạng chập chờn.
-const CACHE = "roundtable-v2";
+const CACHE = "roundtable-v3";
 const SHELL = ["/", "/index.html", "/style.css", "/app.js", "/manifest.webmanifest", "/icon-192.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => {

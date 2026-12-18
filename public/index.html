@@ -22,6 +22,8 @@
     <label>Mật khẩu <input name="password" type="password" autocomplete="current-password" required></label>
     <button>Đăng nhập</button>
     <p id="loginErr" class="err"></p>
+    <button type="button" class="small install-btn" data-install hidden>Cài app vào điện thoại</button>
+    <p id="installHelp" class="muted small-text" hidden></p>
   </form>
 </section>
 
@@ -29,6 +31,7 @@
   <header class="topbar">
     <button id="menuBtn" class="icon" aria-label="Mở menu">☰</button>
     <div class="title"><strong id="roomTitle"></strong><span id="roomSub" class="muted"></span></div>
+    <button class="small install-btn" data-install hidden>Cài app</button>
   </header>
 
   <aside id="side" class="side">

@@ -245,4 +245,23 @@ form.onsubmit = (e) => {
   form.name.value = ""; form.persona.value = ""; form.password.value = ""; form.username.value = "";
 };
 
+// ---------- cài app ----------
+let installEvent = null;
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+const showInstall = (on) => document.querySelectorAll("[data-install]").forEach((b) => { b.hidden = !on || standalone; });
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvent = e; showInstall(true); });
+window.addEventListener("appinstalled", () => { installEvent = null; showInstall(false); });
+document.querySelectorAll("[data-install]").forEach((b) => b.addEventListener("click", async () => {
+  if (installEvent) { installEvent.prompt(); await installEvent.userChoice; installEvent = null; showInstall(false); return; }
+  $("installHelp").hidden = false;
+}));
+if (!standalone) {
+  // iPhone không có nút cài tự động; Android thì hiện hướng dẫn nếu trình duyệt chưa đề nghị cài.
+  $("installHelp").textContent = isIOS
+    ? "iPhone: mở link này bằng Safari, bấm nút Chia sẻ rồi chọn \"Thêm vào MH chính\"."
+    : "Android: mở link bằng Chrome, bấm ⋮ rồi chọn \"Cài đặt ứng dụng\" hoặc \"Thêm vào màn hình chính\". Máy Xiaomi/Redmi/POCO: vào Cài đặt > Ứng dụng > Chrome > Quyền khác, bật \"Lối tắt trên màn hình chính\", rồi thử lại.";
+  showInstall(true);
+}
+
 boot();

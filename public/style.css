@@ -69,3 +69,5 @@ details summary { cursor:pointer; color:var(--accent); font-size:14px; margin-to
   .messages { padding:12px; }
   .msg { max-width:100%; }
 }
+.install-btn { margin-left:auto; }
+.card .install-btn { width:100%; margin-top:10px; }
