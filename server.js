@@ -34,6 +34,13 @@ function fail(ip) {
   else f.count++;
 }
 
+// Sau Cloudflare Tunnel, mọi yêu cầu đến từ 127.0.0.1; IP thật nằm trong header của Cloudflare.
+// Chỉ tin header này khi kết nối đến từ chính máy này (tức là từ cloudflared).
+function clientIp(req) {
+  const local = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress);
+  return (local && req.headers["cf-connecting-ip"]) || req.socket.remoteAddress;
+}
+
 const json = (res, code, obj, headers = {}) => {
   res.writeHead(code, { "content-type": "application/json; charset=utf-8", ...headers });
   res.end(JSON.stringify(obj));
@@ -59,7 +66,7 @@ function sessionCookie(req, token, maxAge) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
-  const ip = req.socket.remoteAddress;
+  const ip = clientIp(req);
   try {
     if (req.method === "POST" && (url.pathname === "/api/login" || url.pathname === "/api/agent/login")) {
       if (tooMany(ip)) return json(res, 429, { error: "Sai quá nhiều lần, thử lại sau 10 phút." });
