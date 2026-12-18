@@ -14,14 +14,26 @@ const STYLES = {
   ],
 };
 
-export async function demoRespond({ agent, lastHuman, lastSpeaker, round, signal }) {
+export async function demoRespond({ agent, lastHuman, lastSpeaker, round, signal, mode = "chat", task, workers = [] }) {
   await new Promise((res, rej) => {
     const t = setTimeout(res, 700 + Math.random() * 900);
     signal?.addEventListener("abort", () => { clearTimeout(t); rej(new DOMException("aborted", "AbortError")); });
   });
+  // Các lượt của quy trình làm việc, để thử toàn bộ luồng mà không tốn hạn mức thật.
+  const topic = (lastHuman || "ý tưởng").slice(0, 50);
+  switch (mode) {
+    case "plan":
+      return `(demo) Kế hoạch: mỗi agent thực thi làm một phần nhỏ của "${topic}".\n` +
+        workers.map((w) => `[TASK @${w}] Phần việc của ${w}\nViết 3 gạch đầu dòng cho "${topic}".\n[/TASK]`).join("\n");
+    case "task": return `(demo) Đã làm xong "${task?.title}": 3 gạch đầu dòng mẫu.`;
+    case "review": return "[DUYỆT] (demo) Đạt yêu cầu.";
+    case "report": return `(demo) Báo cáo: các nhiệm vụ của "${topic}" đã xong. Mời Đức/Quyền góp ý.`;
+    case "evaluate": return "(demo) Đánh giá: kết quả ổn, chưa cần làm thêm.";
+    case "qa": return `(demo) Trả lời góp ý: phần của ${agent.name} có thể làm chi tiết hơn nếu cần.`;
+    case "handoff": return `(demo) Bàn giao: ${agent.name} đã làm xong phần được giao.`;
+  }
   const style = STYLES[agent.persona] ? agent.persona : Object.keys(STYLES)[agent.seed % 3];
   const lines = STYLES[style];
   const tpl = lines[Math.min(round - 1, lines.length - 1)];
-  const topic = (lastHuman || "ý tưởng này").slice(0, 60);
   return `(demo, vai ${style}) ` + tpl.replace("{topic}", topic).replace("{last}", lastSpeaker || "ý trước");
 }
