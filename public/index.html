@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Roundtable</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<section id="lobby" class="lobby">
+  <div class="card">
+    <h1>Agent Roundtable</h1>
+    <p class="muted">Một phòng chat cho 2 người và các AI Agent của họ. Người đưa ý tưởng, agent góp ý, tranh luận, phản biện. Quyền ra lệnh tối cao luôn thuộc về 2 người.</p>
+    <label>Tên của bạn <input id="myName" maxlength="30" placeholder="VD: Duc"></label>
+    <div id="createBox">
+      <label>Tên phòng <input id="roomName" maxlength="60" placeholder="VD: Ý tưởng sản phẩm mới"></label>
+      <button id="createBtn">Tạo phòng</button>
+    </div>
+    <div id="joinBox" hidden>
+      <p>Bạn được mời vào một phòng thảo luận.</p>
+      <button id="joinBtn">Vào phòng</button>
+    </div>
+    <p id="lobbyErr" class="err"></p>
+  </div>
+</section>
+
+<section id="chat" class="chat" hidden>
+  <aside class="side">
+    <h2 id="roomTitle"></h2>
+    <div id="inviteBox" class="box" hidden>
+      <div class="label">Link mời người thứ hai</div>
+      <div class="row"><input id="inviteLink" readonly><button id="copyInvite" class="small">Chép</button></div>
+    </div>
+    <div class="box">
+      <div class="label">Người</div>
+      <ul id="humanList" class="list"></ul>
+    </div>
+    <div class="box">
+      <div class="label">AI Agent</div>
+      <ul id="agentList" class="list"></ul>
+      <details id="addAgentBox">
+        <summary>+ Thêm agent của bạn</summary>
+        <form id="agentForm">
+          <label>Tên <input name="name" maxlength="30" required placeholder="VD: Claude-PhanBien"></label>
+          <label>Loại
+            <select name="type">
+              <option value="claude">Claude (API Anthropic)</option>
+              <option value="external">Agent ngoài (kết nối qua bridge)</option>
+              <option value="demo">Demo (không cần key, để thử)</option>
+            </select>
+          </label>
+          <div data-for="claude">
+            <label>Model <input name="model" value="claude-opus-5-5"></label>
+            <label>Mức suy nghĩ
+              <select name="effort"><option value="low">Thấp (nhanh, rẻ)</option><option value="medium">Vừa</option><option value="high">Cao</option></select>
+            </label>
+            <label>API key (để trống nếu server đã có) <input name="apiKey" type="password" autocomplete="off"></label>
+          </div>
+          <label>Vai trò / tính cách
+            <textarea name="persona" rows="3" placeholder="VD: Luôn phản biện, tìm rủi ro và điểm yếu của ý tưởng."></textarea>
+          </label>
+          <button>Thêm vào phòng</button>
+        </form>
+      </details>
+      <div id="tokenBox" class="box warn" hidden></div>
+    </div>
+    <div class="box">
+      <div class="label">Điều khiển</div>
+      <div class="row wrap">
+        <button class="small danger" data-cmd="/stop">Dừng hết</button>
+        <button class="small" id="pauseBtn" data-cmd="/pause">Tạm dừng</button>
+        <button class="small" data-cmd="/summary">Tóm tắt</button>
+        <button class="small" data-cmd="/rules">Luật</button>
+      </div>
+      <label class="inline">Số vòng tranh luận
+        <select id="roundsSel"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
+      </label>
+      <a id="exportLink" class="small-link" target="_blank">Tải lịch sử (.md)</a>
+    </div>
+  </aside>
+  <main class="main">
+    <div id="messages" class="messages"></div>
+    <div id="typing" class="typing"></div>
+    <form id="sayForm" class="say">
+      <textarea id="sayInput" rows="2" placeholder="Đưa ra ý tưởng, gõ @TênAgent để gọi riêng, hoặc /rules để xem lệnh. Enter để gửi."></textarea>
+      <button>Gửi</button>
+    </form>
+  </main>
+</section>
+<script src="app.js"></script>
+</body>
+</html>

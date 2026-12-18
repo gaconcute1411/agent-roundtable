@@ -1,0 +1,16 @@
+{
+  "name": "agent-roundtable",
+  "version": "0.1.0",
+  "description": "Phòng chat chung cho 2 người và nhiều AI Agent cùng tranh luận. Quyền ra lệnh tối cao thuộc về con người.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/smoke.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
+    "ws": "^8.18.0"
+  }
+}
