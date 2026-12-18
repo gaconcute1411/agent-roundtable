@@ -11,26 +11,19 @@ Thông tin riêng của máy đang chạy (link, đường dẫn, tài khoản) 
 | v0.3 | Project, quy trình phản biện → phân việc → làm việc → duyệt → báo cáo → review → đánh giá; 9 tài khoản agent tạo sẵn theo cấp; hạn mức 90%; bridge Gemini/Antigravity/dán tay. |
 | v0.4 | Đăng nhập AI agent bằng email qua "máy chạy agent" (`examples/agent_host.py`): chạy lệnh đăng nhập chính chủ của từng CLI trong terminal giả lập, mỗi tài khoản một thư mục cấu hình riêng, tự chạy bridge, tự gọi agent vào project. |
 
-Commit nằm trên `79e40ab` (nhánh `main` của GitHub tại thời điểm bàn giao):
-
-```
-895a41b Terminal giả lập trên Windows: truyền danh sách tham số (đường dẫn có dấu cách)
-bf85c55 Máy chạy agent: luôn đẩy dòng cuối của màn hình đăng nhập lên web
-003f4c4 Codex chạy ngoài thư mục git; hướng dẫn ghép máy rõ hơn
-66eeb6f v0.4: đăng nhập AI agent bằng email qua máy chạy agent
-52bf7e0 v0.3: project, quy trình phản biện → phân việc → ... , hạn mức 90%
-(+ commit bàn giao: HANDOFF.md, .gitignore)
-```
+Đã đẩy lên `main` ngày 18/12/2026 qua giao diện web GitHub (tải file theo từng thư mục), nên lịch sử trên GitHub là 9 commit `822c496` … `7654ea0` nằm trên `79e40ab`, nội dung giống hệt bản đã kiểm thử. Lịch sử commit gốc (6 commit, chia theo tính năng) vẫn nằm trong file bundle của gói bàn giao trên máy, chỉ để tham khảo: **đừng đẩy bundle đó lên nữa**, nó sẽ trùng nội dung.
 
 ## 2. Đẩy lên GitHub
 
 Repo: `https://github.com/gaconcute1411/agent-roundtable`, nhánh `main`.
 
+Từ nay làm việc bình thường trên bản clone mới của `main` (`git pull`). Quy tắc cho mọi lần đẩy sau:
+
 1. Kiểm tra trước khi đẩy: `npm install` rồi `npm test` phải in "Tất cả kiểm tra đều qua" (80 kiểm tra; cần Python có `websockets`, `ptyprocess`, `pyte`; chạy trên Linux/macOS, hoặc Windows có `pywinpty` thay `ptyprocess`).
-2. Nếu `origin/main` vẫn là `79e40ab`: `git push origin main` (fast-forward).
-3. Nếu `origin/main` đã có commit mới: **không force-push**. Đẩy lên nhánh `v0.4-handoff` và mở Pull Request vào `main`, ghi rõ xung đột (nếu có) để Đức/Quyền quyết định.
+2. Không force-push lên `main`. Thay đổi lớn thì đẩy lên nhánh riêng và mở Pull Request để Đức/Quyền duyệt.
+3. Nếu `main` đã có commit mới của người khác: `git pull` (rebase hoặc merge) trước, xử lý xung đột, chạy lại `npm test`.
 4. Không bao giờ commit: `data/`, `agent-workspaces/`, `agent-host/`, `host.json`, `accounts/`, `.credentials.json`, `auth.json`, `HANDOFF-LOCAL.md`, file `.env`. `.gitignore` đã chặn các mục này; vẫn kiểm tra `git status` trước khi đẩy.
-5. Sau khi đẩy, cập nhật mô tả release/PR bằng phần 1 của file này.
+5. Máy Windows của Đức chưa có git; trên máy đó có thể đẩy bằng giao diện web GitHub (Add file → Upload files theo từng thư mục), như lần này.
 
 ## 3. Kiến trúc
 
