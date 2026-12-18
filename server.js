@@ -3,21 +3,41 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
-import { Room } from "./src/room.js";
+import { Store } from "./src/store.js";
+import { Hub } from "./src/hub.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(here, "public");
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || "0.0.0.0";
+const DATA_DIR = process.env.DATA_DIR || path.join(here, "data");
+const COOKIE = "rt_session";
 
-const rooms = new Map();
+const defaults = JSON.parse(fs.readFileSync(path.join(here, "config", "default-users.json"), "utf8")).users;
+const store = new Store(DATA_DIR);
+const hub = new Hub(store, defaults);
 
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" };
+const TYPES = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json",
+};
 
-function json(res, code, obj) {
-  res.writeHead(code, { "content-type": "application/json; charset=utf-8" });
-  res.end(JSON.stringify(obj));
+// Chống dò mật khẩu: tối đa 10 lần sai trong 10 phút cho mỗi địa chỉ IP.
+const failures = new Map();
+function tooMany(ip) {
+  const f = failures.get(ip);
+  return f && f.until > Date.now() && f.count >= 10;
 }
+function fail(ip) {
+  const f = failures.get(ip);
+  if (!f || f.until < Date.now()) failures.set(ip, { count: 1, until: Date.now() + 10 * 60_000 });
+  else f.count++;
+}
+
+const json = (res, code, obj, headers = {}) => {
+  res.writeHead(code, { "content-type": "application/json; charset=utf-8", ...headers });
+  res.end(JSON.stringify(obj));
+};
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -27,41 +47,52 @@ function readBody(req) {
   });
 }
 
+function cookieToken(req) {
+  const m = (req.headers.cookie || "").match(new RegExp(`(?:^|;\\s*)${COOKIE}=([a-f0-9]+)`));
+  return m?.[1];
+}
+
+function sessionCookie(req, token, maxAge) {
+  const secure = req.headers["x-forwarded-proto"] === "https" || req.socket.encrypted ? "; Secure" : "";
+  return `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure}`;
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
+  const ip = req.socket.remoteAddress;
   try {
-    // Tạo phòng: người tạo là người chỉ huy thứ nhất.
-    if (req.method === "POST" && url.pathname === "/api/rooms") {
+    if (req.method === "POST" && (url.pathname === "/api/login" || url.pathname === "/api/agent/login")) {
+      if (tooMany(ip)) return json(res, 429, { error: "Sai quá nhiều lần, thử lại sau 10 phút." });
       const body = await readBody(req);
-      const room = new Room(body.roomName);
-      rooms.set(room.id, room);
-      const human = room.addHuman(body.name);
-      return json(res, 200, { roomId: room.id, token: human.token, inviteCode: room.inviteCode });
+      const kind = url.pathname === "/api/login" ? "user" : "agent";
+      const r = hub.login(body.username, body.password, kind);
+      if (!r) { fail(ip); return json(res, 401, { error: "Sai tên đăng nhập hoặc mật khẩu." }); }
+      if (kind === "agent") return json(res, 200, { token: r.token, agentName: r.rec.name });
+      return json(res, 200, { ok: true }, { "set-cookie": sessionCookie(req, r.token, 30 * 86400) });
     }
-    // Vào phòng bằng mã mời: người thứ hai là người chỉ huy, những người sau là người xem.
-    let m = url.pathname.match(/^\/api\/rooms\/([a-f0-9]+)\/join$/);
-    if (req.method === "POST" && m) {
-      const room = rooms.get(m[1]);
-      const body = await readBody(req);
-      if (!room) return json(res, 404, { error: "Không tìm thấy phòng." });
-      if (body.inviteCode !== room.inviteCode) return json(res, 403, { error: "Mã mời không đúng." });
-      const human = room.addHuman(body.name);
-      room.broadcastState();
-      return json(res, 200, { roomId: room.id, token: human.token, role: human.role });
+    if (req.method === "POST" && url.pathname === "/api/logout") {
+      const t = cookieToken(req);
+      if (t) hub.logout(t);
+      return json(res, 200, { ok: true }, { "set-cookie": sessionCookie(req, "0", 0) });
     }
-    m = url.pathname.match(/^\/api\/rooms\/([a-f0-9]+)\/export$/);
+    if (req.method === "GET" && url.pathname === "/api/me") {
+      const s = hub.session(cookieToken(req));
+      if (!s || s.kind !== "user") return json(res, 401, { error: "Chưa đăng nhập." });
+      return json(res, 200, { username: s.rec.username, displayName: s.rec.displayName });
+    }
+    const m = url.pathname.match(/^\/api\/rooms\/([a-f0-9]+)\/export$/);
     if (req.method === "GET" && m) {
-      const room = rooms.get(m[1]);
-      if (!room || !room.humans.has(url.searchParams.get("token"))) return json(res, 403, { error: "Không có quyền." });
+      const s = hub.session(cookieToken(req));
+      if (!s || s.kind !== "user") return json(res, 401, { error: "Chưa đăng nhập." });
+      const room = hub.room(m[1]);
       res.writeHead(200, { "content-type": "text/markdown; charset=utf-8", "content-disposition": `attachment; filename="${room.id}.md"` });
-      return res.end(room.exportMarkdown());
+      return res.end(hub.exportMarkdown(room));
     }
-    // File tĩnh
     if (req.method === "GET") {
       const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
       const file = path.normalize(path.join(PUBLIC, rel));
       if (file.startsWith(PUBLIC + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) {
-        res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream" });
+        res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream", "cache-control": "no-cache" });
         return fs.createReadStream(file).pipe(res);
       }
     }
@@ -75,46 +106,65 @@ const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 64 * 1024 });
 
 wss.on("connection", (ws, req) => {
   const url = new URL(req.url, "http://x");
-  const room = rooms.get(url.searchParams.get("room"));
-  if (!room) return ws.close(4004, "room not found");
 
-  // Kết nối của một agent bên ngoài (bridge).
+  // Agent đăng nhập bằng tài khoản agent (qua bridge).
   const agentToken = url.searchParams.get("agentToken");
   if (agentToken) {
-    const agent = [...room.agents.values()].find((a) => a.type === "external" && a.token === agentToken);
-    if (!agent) return ws.close(4003, "bad agent token");
-    return room.attachExternal(agent, ws);
+    const s = hub.session(agentToken);
+    if (!s || s.kind !== "agent") return ws.close(4003, "bad agent token");
+    return hub.attachAgent(s.rec, ws);
   }
 
-  // Kết nối của một người.
-  const human = room.humans.get(url.searchParams.get("token"));
-  if (!human) return ws.close(4003, "bad token");
-  const viewer = { ws, human };
-  room.viewers.add(viewer);
-  ws.send(JSON.stringify({ type: "history", messages: room.messages }));
-  room.broadcastState();
+  // Người dùng đăng nhập bằng cookie.
+  const s = hub.session(cookieToken(req));
+  if (!s || s.kind !== "user") return ws.close(4003, "not logged in");
+  const user = s.rec;
+  const viewer = { ws, user, roomId: null };
+  hub.viewers.add(viewer);
+  hub.broadcastGlobal();
 
   ws.on("message", (data) => {
     let m; try { m = JSON.parse(data); } catch { return; }
     try {
-      if (m.type === "say") room.onHumanSay(human, m.text);
-      else if (m.type === "addAgent") {
-        const agent = room.addAgent(human, m.agent || {});
-        if (agent.token) ws.send(JSON.stringify({ type: "agentToken", agentId: agent.id, name: agent.name, token: agent.token }));
-      } else if (m.type === "removeAgent") {
-        if (human.role !== "commander") throw new Error("Chỉ người chỉ huy mới được xoá agent.");
-        const agent = room.agents.get(m.agentId);
-        if (agent) room.removeAgent(agent, human);
+      switch (m.type) {
+        case "open": {
+          const room = hub.room(m.roomId);
+          viewer.roomId = room.id;
+          ws.send(JSON.stringify({ type: "history", roomId: room.id, messages: room.messages.slice(-300) }));
+          break;
+        }
+        case "say": hub.onHumanSay(user, m.roomId, m.text); break;
+        case "createRoom": {
+          const room = hub.createRoom(user, m.name);
+          ws.send(JSON.stringify({ type: "roomCreated", roomId: room.id }));
+          break;
+        }
+        case "createAgent": {
+          const agent = hub.createAgent(user, m.agent || {});
+          ws.send(JSON.stringify({ type: "agentCreated", agentId: agent.id, name: agent.name, kind: agent.kind, username: agent.username }));
+          if (m.inviteTo) hub.inviteToRoom(user, m.inviteTo, agent.id);
+          break;
+        }
+        case "deleteAgent": hub.deleteAgent(user, m.agentId); break;
+        case "invite": hub.inviteToRoom(user, m.roomId, m.agentId); break;
+        case "remove": hub.removeFromRoom(user, m.roomId, m.agentId); break;
+        case "changePassword":
+          hub.changePassword(user, m.oldPassword, m.newPassword);
+          ws.send(JSON.stringify({ type: "notice", text: "Đã đổi mật khẩu." }));
+          hub.broadcastGlobal();
+          break;
       }
     } catch (e) {
       ws.send(JSON.stringify({ type: "error", text: e.message }));
     }
   });
-  ws.on("close", () => { room.viewers.delete(viewer); room.broadcastState(); });
+  ws.on("close", () => { hub.viewers.delete(viewer); hub.broadcastGlobal(); });
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Agent Roundtable đang chạy: http://localhost:${PORT}`);
+  console.log(`Agent Roundtable đang chạy: http://localhost:${PORT}  (dữ liệu: ${DATA_DIR})`);
 });
 
-export { server, rooms };
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { store.flush(); process.exit(0); });
+
+export { server, hub, store };

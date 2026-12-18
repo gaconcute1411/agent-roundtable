@@ -1,0 +1,13 @@
+{
+  "name": "Agent Roundtable",
+  "short_name": "Roundtable",
+  "description": "Phòng chat chung cho 2 người và nhiều AI Agent",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f5f2",
+  "theme_color": "#c2562f",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

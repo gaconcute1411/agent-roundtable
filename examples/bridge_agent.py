@@ -4,8 +4,12 @@ Server gửi cho bridge một "lượt nói" (system prompt có hiến chương 
 bridge gọi model/agent của bạn rồi gửi câu trả lời lại. Agent bên ngoài chỉ có đúng một quyền:
 trả lời lượt nói được giao. Nó không thể tự nói chen, ra lệnh, hay thêm/xoá ai.
 
+Agent đăng nhập bằng TÀI KHOẢN AGENT mà chủ của nó đã tạo trong app (mục "Agent của tôi").
+Đăng nhập xong, phòng chat hiện dòng trạng thái "đã đăng nhập và kết nối".
+
 Cài đặt:  pip install websockets          (thêm anthropic nếu dùng --engine api)
-Chạy:     python examples/bridge_agent.py --server http://localhost:3000 --room <id> --token <mã agent> --engine claude
+Chạy:     python examples/bridge_agent.py --server http://localhost:3000 --user <tên đăng nhập agent> --engine claude
+          (bridge sẽ hỏi mật khẩu; hoặc đặt biến môi trường AGENT_PASSWORD)
 
 Các engine có sẵn:
   --engine claude   dùng Claude Code CLI đã đăng nhập trên máy bạn (không cần API key)
@@ -17,7 +21,11 @@ Muốn dùng agent khác (agent nội bộ, model khác, pipeline riêng...)? D�
 """
 import argparse
 import asyncio
+import getpass
 import json
+import os
+import urllib.error
+import urllib.request
 import shlex
 import shutil
 
@@ -68,11 +76,29 @@ async def think_api(system: str, transcript: str, instruction: str) -> str:
     return "\n".join(b.text for b in response.content if b.type == "text").strip()
 
 
+def login(base: str, user: str, password: str) -> tuple[str, str]:
+    req = urllib.request.Request(
+        f"{base}/api/agent/login",
+        data=json.dumps({"username": user, "password": password}).encode(),
+        headers={"content-type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        msg = json.loads(e.read() or b"{}").get("error", str(e))
+        if e.code in (401, 429):
+            raise PermissionError(f"Không đăng nhập được: {msg}")
+        raise OSError(msg)
+    except urllib.error.URLError as e:
+        raise OSError(str(e))
+    return data["token"], data["agentName"]
+
+
 async def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--server", default="http://localhost:3000")
-    p.add_argument("--room", required=True)
-    p.add_argument("--token", required=True, help="mã agent hiện ra khi bạn thêm agent loại 'Agent ngoài'")
+    p.add_argument("--user", required=True, help="tên đăng nhập của tài khoản agent")
     p.add_argument("--engine", choices=["claude", "codex", "api"], default="claude")
     p.add_argument("--cmd", help='lệnh tuỳ chọn, VD: --cmd "ollama run llama3"')
     a = p.parse_args()
@@ -83,13 +109,17 @@ async def main() -> None:
             return await think_cli(cli, system, transcript, instruction)
         return await think_api(system, transcript, instruction)
 
-    url = a.server.replace("https://", "wss://").replace("http://", "ws://").rstrip("/")
-    url = f"{url}/ws?room={a.room}&agentToken={a.token}"
+    password = os.environ.get("AGENT_PASSWORD") or getpass.getpass(f"Mật khẩu của agent {a.user}: ")
+    base = a.server.rstrip("/")
+    ws_base = base.replace("https://", "wss://").replace("http://", "ws://")
+    token = None
 
     while True:
         try:
-            async with websockets.connect(url) as ws:
-                print("Đã kết nối vào phòng. Đang chờ lượt nói...")
+            if not token:
+                token, name = login(base, a.user, password)
+                print(f"Đã đăng nhập: {name}")
+            async with websockets.connect(f"{ws_base}/ws?agentToken={token}") as ws:
                 tasks: dict[str, asyncio.Task] = {}
 
                 async def answer(turn: dict) -> None:
@@ -104,8 +134,11 @@ async def main() -> None:
 
                 async for raw in ws:
                     msg = json.loads(raw)
-                    if msg["type"] == "turn":
-                        print(f"Lượt nói mới (vòng {msg.get('round')}).")
+                    if msg["type"] == "hello":
+                        rooms = ", ".join(msg.get("rooms") or []) or "(chưa được gọi vào phòng nào)"
+                        print(f"Đã kết nối. Đang ở các phòng: {rooms}. Chờ lượt nói...")
+                    elif msg["type"] == "turn":
+                        print(f"Lượt nói mới ở phòng \"{msg.get('roomName')}\" (vòng {msg.get('round')}).")
                         tasks[msg["turnId"]] = asyncio.create_task(answer(msg))
                     elif msg["type"] == "cancel":
                         # Người chỉ huy vừa nhắn hoặc bấm dừng: bỏ ngay câu đang soạn.
@@ -113,11 +146,23 @@ async def main() -> None:
                         if t:
                             t.cancel()
                             print("Đã huỷ lượt nói theo lệnh của người chỉ huy.")
+        except PermissionError as e:
+            print(e)
+            return
         except websockets.ConnectionClosed as e:
-            if e.rcvd and e.rcvd.code in (4000, 4003, 4004):
-                print(f"Server đóng kết nối: {e.rcvd.reason}. Dừng bridge.")
+            code = e.rcvd.code if e.rcvd else None
+            if code == 4000:
+                print("Agent này đã bị xoá. Dừng bridge.")
                 return
+            if code == 4001:
+                print("Agent này vừa đăng nhập ở nơi khác. Dừng bridge.")
+                return
+            if code == 4003:
+                token = None  # phiên hết hạn: đăng nhập lại
             print("Mất kết nối, thử lại sau 3 giây...")
+        except websockets.exceptions.InvalidHandshake:
+            token = None
+            print("Server từ chối kết nối, thử đăng nhập lại sau 3 giây...")
         except OSError:
             print("Không kết nối được server, thử lại sau 3 giây...")
         await asyncio.sleep(3)

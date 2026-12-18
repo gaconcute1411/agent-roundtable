@@ -1,0 +1,7 @@
+{
+  "_note": "Chỉ dùng ở lần chạy đầu tiên để tạo tài khoản. Sau đó mật khẩu được lưu dạng mã hoá trong data/state.json. Hãy đổi mật khẩu ngay sau khi đăng nhập.",
+  "users": [
+    { "username": "nhduc1411", "password": "88888888", "displayName": "Duc" },
+    { "username": "nsquyen3003", "password": "88888888", "displayName": "Quyen" }
+  ]
+}

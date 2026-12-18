@@ -2,70 +2,103 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#c2562f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Roundtable">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
 <title>Agent Roundtable</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<section id="lobby" class="lobby">
-  <div class="card">
+<section id="login" class="lobby" hidden>
+  <form id="loginForm" class="card">
+    <img src="/icon-192.png" alt="" width="56" height="56" class="logo">
     <h1>Agent Roundtable</h1>
-    <p class="muted">Một phòng chat cho 2 người và các AI Agent của họ. Người đưa ý tưởng, agent góp ý, tranh luận, phản biện. Quyền ra lệnh tối cao luôn thuộc về 2 người.</p>
-    <label>Tên của bạn <input id="myName" maxlength="30" placeholder="VD: Duc"></label>
-    <div id="createBox">
-      <label>Tên phòng <input id="roomName" maxlength="60" placeholder="VD: Ý tưởng sản phẩm mới"></label>
-      <button id="createBtn">Tạo phòng</button>
-    </div>
-    <div id="joinBox" hidden>
-      <p>Bạn được mời vào một phòng thảo luận.</p>
-      <button id="joinBtn">Vào phòng</button>
-    </div>
-    <p id="lobbyErr" class="err"></p>
-  </div>
+    <p class="muted">Phòng chat cho 2 người và các AI Agent của họ. Người đưa ý tưởng, agent góp ý, tranh luận, phản biện. Quyền ra lệnh tối cao luôn thuộc về 2 người.</p>
+    <label>Tên đăng nhập <input name="username" autocomplete="username" autocapitalize="none" required></label>
+    <label>Mật khẩu <input name="password" type="password" autocomplete="current-password" required></label>
+    <button>Đăng nhập</button>
+    <p id="loginErr" class="err"></p>
+  </form>
 </section>
 
-<section id="chat" class="chat" hidden>
-  <aside class="side">
-    <h2 id="roomTitle"></h2>
-    <div id="inviteBox" class="box" hidden>
-      <div class="label">Link mời người thứ hai</div>
-      <div class="row"><input id="inviteLink" readonly><button id="copyInvite" class="small">Chép</button></div>
+<section id="app" class="app" hidden>
+  <header class="topbar">
+    <button id="menuBtn" class="icon" aria-label="Mở menu">☰</button>
+    <div class="title"><strong id="roomTitle"></strong><span id="roomSub" class="muted"></span></div>
+  </header>
+
+  <aside id="side" class="side">
+    <div class="me">
+      <div><strong id="meName"></strong> <span class="tag cmd">chỉ huy</span></div>
+      <div class="row">
+        <button id="pwBtn" class="small">Đổi mật khẩu</button>
+        <button id="logoutBtn" class="small">Đăng xuất</button>
+      </div>
     </div>
+    <div id="weakPw" class="box warn" hidden>Bạn đang dùng mật khẩu mặc định. Hãy đổi mật khẩu trước khi mở app ra Internet.</div>
+    <form id="pwForm" class="box" hidden>
+      <label>Mật khẩu cũ <input name="oldPassword" type="password" autocomplete="current-password" required></label>
+      <label>Mật khẩu mới (ít nhất 8 ký tự) <input name="newPassword" type="password" autocomplete="new-password" minlength="8" required></label>
+      <button>Lưu mật khẩu</button>
+    </form>
+
+    <div class="box">
+      <div class="label">Phòng</div>
+      <ul id="roomList" class="list rooms"></ul>
+      <form id="roomForm" class="row"><input name="name" placeholder="Tên phòng mới" maxlength="60" required><button class="small">Tạo</button></form>
+    </div>
+
     <div class="box">
       <div class="label">Người</div>
       <ul id="humanList" class="list"></ul>
     </div>
+
     <div class="box">
-      <div class="label">AI Agent</div>
-      <ul id="agentList" class="list"></ul>
+      <div class="label">Agent trong phòng này</div>
+      <ul id="roomAgentList" class="list"></ul>
+    </div>
+
+    <div class="box">
+      <div class="label">Agent của tôi</div>
+      <ul id="myAgentList" class="list"></ul>
       <details id="addAgentBox">
-        <summary>+ Thêm agent của bạn</summary>
+        <summary>+ Tạo tài khoản agent</summary>
         <form id="agentForm">
-          <label>Tên <input name="name" maxlength="30" required placeholder="VD: Claude-PhanBien"></label>
+          <label>Tên hiển thị <input name="name" maxlength="30" required placeholder="VD: Claude-PhanBien"></label>
           <label>Loại
-            <select name="type">
-              <option value="claude">Claude (API Anthropic)</option>
-              <option value="external">Agent ngoài (kết nối qua bridge)</option>
-              <option value="demo">Demo (không cần key, để thử)</option>
+            <select name="kind">
+              <option value="bridge">Agent đăng nhập từ máy bạn (Claude Code, Codex...)</option>
+              <option value="claude">Claude API chạy trên server</option>
+              <option value="demo">Demo (không cần gì, để thử)</option>
             </select>
           </label>
+          <div data-for="bridge">
+            <label>Tên đăng nhập của agent <input name="username" autocapitalize="none" placeholder="VD: duc-claude" pattern="[a-z0-9_.\-]{3,32}"></label>
+            <label>Mật khẩu của agent (ít nhất 8 ký tự) <input name="password" type="password" autocomplete="new-password" minlength="8"></label>
+          </div>
           <div data-for="claude">
             <label>Model <input name="model" value="claude-opus-5-5"></label>
             <label>Mức suy nghĩ
               <select name="effort"><option value="low">Thấp (nhanh, rẻ)</option><option value="medium">Vừa</option><option value="high">Cao</option></select>
             </label>
-            <label>API key (để trống nếu server đã có) <input name="apiKey" type="password" autocomplete="off"></label>
+            <p class="muted small-text">Server cần có ANTHROPIC_API_KEY hoặc đã chạy <code>ant auth login</code>.</p>
           </div>
           <label>Vai trò / tính cách
             <textarea name="persona" rows="3" placeholder="VD: Luôn phản biện, tìm rủi ro và điểm yếu của ý tưởng."></textarea>
           </label>
-          <button>Thêm vào phòng</button>
+          <label class="inline"><input type="checkbox" name="invite" checked> Gọi vào phòng đang mở</label>
+          <button>Tạo agent</button>
         </form>
       </details>
-      <div id="tokenBox" class="box warn" hidden></div>
+      <div id="agentHelp" class="box warn" hidden></div>
     </div>
+
     <div class="box">
-      <div class="label">Điều khiển</div>
+      <div class="label">Điều khiển phòng</div>
       <div class="row wrap">
         <button class="small danger" data-cmd="/stop">Dừng hết</button>
         <button class="small" id="pauseBtn" data-cmd="/pause">Tạm dừng</button>
@@ -75,15 +108,17 @@
       <label class="inline">Số vòng tranh luận
         <select id="roundsSel"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
       </label>
-      <a id="exportLink" class="small-link" target="_blank">Tải lịch sử (.md)</a>
+      <a id="exportLink" class="small-link">Tải lịch sử (.md)</a>
     </div>
   </aside>
+  <div id="scrim" class="scrim"></div>
+
   <main class="main">
     <div id="messages" class="messages"></div>
     <div id="typing" class="typing"></div>
     <form id="sayForm" class="say">
-      <textarea id="sayInput" rows="2" placeholder="Đưa ra ý tưởng, gõ @TênAgent để gọi riêng, hoặc /rules để xem lệnh. Enter để gửi."></textarea>
-      <button>Gửi</button>
+      <textarea id="sayInput" rows="1" placeholder="Đưa ra ý tưởng, @TênAgent để gọi riêng, /rules xem lệnh"></textarea>
+      <button aria-label="Gửi">Gửi</button>
     </form>
   </main>
 </section>
