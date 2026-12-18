@@ -13,9 +13,9 @@ const HOST = process.env.HOST || "0.0.0.0";
 const DATA_DIR = process.env.DATA_DIR || path.join(here, "data");
 const COOKIE = "rt_session";
 
-const defaults = JSON.parse(fs.readFileSync(path.join(here, "config", "default-users.json"), "utf8")).users;
+const readConfig = (f) => JSON.parse(fs.readFileSync(path.join(here, "config", f), "utf8"));
 const store = new Store(DATA_DIR);
-const hub = new Hub(store, defaults);
+const hub = new Hub(store, readConfig("default-users.json").users, readConfig("agents.json").agents);
 
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -77,6 +77,20 @@ const server = http.createServer(async (req, res) => {
       if (kind === "agent") return json(res, 200, { token: r.token, agentName: r.rec.name });
       return json(res, 200, { ok: true }, { "set-cookie": sessionCookie(req, r.token, 30 * 86400) });
     }
+    // Máy chạy agent ghép với tài khoản bằng mã một lần (tạo trong app).
+    if (req.method === "POST" && url.pathname === "/api/host/pair") {
+      if (tooMany(ip)) return json(res, 429, { error: "Sai quá nhiều lần, thử lại sau 10 phút." });
+      const body = await readBody(req);
+      const r = hub.hosts.pair(body.code, body.name);
+      if (!r) { fail(ip); return json(res, 401, { error: "Mã ghép sai hoặc đã hết hạn. Tạo mã mới trong app." }); }
+      return json(res, 200, r);
+    }
+    // Tải script cho máy chạy agent (không chứa bí mật).
+    const dl = url.pathname.match(/^\/agent\/(agent_host|bridge_agent)\.py$/);
+    if (req.method === "GET" && dl) {
+      res.writeHead(200, { "content-type": "text/x-python; charset=utf-8", "cache-control": "no-cache" });
+      return fs.createReadStream(path.join(here, "examples", `${dl[1]}.py`)).pipe(res);
+    }
     if (req.method === "POST" && url.pathname === "/api/logout") {
       const t = cookieToken(req);
       if (t) hub.logout(t);
@@ -114,6 +128,14 @@ const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 64 * 1024 });
 wss.on("connection", (ws, req) => {
   const url = new URL(req.url, "http://x");
 
+  // Máy chạy agent (agent_host.py).
+  const hostToken = url.searchParams.get("hostToken");
+  if (hostToken) {
+    const s = hub.session(hostToken);
+    if (!s || s.kind !== "host") return ws.close(4003, "bad host token");
+    return hub.hosts.attach(s.rec, ws);
+  }
+
   // Agent đăng nhập bằng tài khoản agent (qua bridge).
   const agentToken = url.searchParams.get("agentToken");
   if (agentToken) {
@@ -137,12 +159,12 @@ wss.on("connection", (ws, req) => {
         case "open": {
           const room = hub.room(m.roomId);
           viewer.roomId = room.id;
-          ws.send(JSON.stringify({ type: "history", roomId: room.id, messages: room.messages.slice(-300) }));
+          ws.send(JSON.stringify({ type: "history", roomId: room.id, messages: hub.history(room) }));
           break;
         }
         case "say": hub.onHumanSay(user, m.roomId, m.text); break;
         case "createRoom": {
-          const room = hub.createRoom(user, m.name);
+          const room = hub.createRoom(user, m.name, Array.isArray(m.agentIds) ? m.agentIds.slice(0, 12) : []);
           ws.send(JSON.stringify({ type: "roomCreated", roomId: room.id }));
           break;
         }
@@ -153,6 +175,19 @@ wss.on("connection", (ws, req) => {
           break;
         }
         case "deleteAgent": hub.deleteAgent(user, m.agentId); break;
+        case "setAgentPassword":
+          hub.setAgentPassword(user, m.agentId, m.password);
+          ws.send(JSON.stringify({ type: "notice", text: "Đã đặt mật khẩu cho agent. Bridge cần đăng nhập lại bằng mật khẩu mới." }));
+          break;
+        case "setAgentLimit": hub.setAgentLimit(m.agentId, m.tokens, m.hours); break;
+        case "pairCode": ws.send(JSON.stringify({ type: "pairCode", ...hub.hosts.createPairCode(user) })); break;
+        case "removeHost": hub.hosts.removeHost(user, m.hostId); break;
+        case "loginStart": hub.hosts.startLogin(user, m); break;
+        case "loginInput": hub.hosts.loginInput(user, m.sessionId, m); break;
+        case "loginVerify": hub.hosts.verifyLogin(user, m.sessionId); break;
+        case "loginCancel": hub.hosts.cancelLogin(user, m.sessionId); break;
+        case "loginOpen": hub.hosts.openOnHost(user, m.sessionId, m.url); break;
+        case "agentStop": hub.hosts.stopAgent(user, m.agentId); break;
         case "invite": hub.inviteToRoom(user, m.roomId, m.agentId); break;
         case "remove": hub.removeFromRoom(user, m.roomId, m.agentId); break;
         case "changePassword":

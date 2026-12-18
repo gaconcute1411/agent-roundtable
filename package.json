@@ -1,7 +1,7 @@
 {
   "name": "agent-roundtable",
-  "version": "0.2.0",
-  "description": "Phòng chat chung cho 2 người và nhiều AI Agent cùng tranh luận. Quyền ra lệnh tối cao thuộc về con người.",
+  "version": "0.4.0",
+  "description": "Đức và Quyền cùng làm project với nhiều AI Agent: tranh luận, phân việc, làm việc, duyệt, báo cáo. Quyền ra lệnh tối cao thuộc về con người.",
   "type": "module",
   "main": "server.js",
   "scripts": {
