@@ -254,7 +254,8 @@ window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); inst
 window.addEventListener("appinstalled", () => { installEvent = null; showInstall(false); });
 document.querySelectorAll("[data-install]").forEach((b) => b.addEventListener("click", async () => {
   if (installEvent) { installEvent.prompt(); await installEvent.userChoice; installEvent = null; showInstall(false); return; }
-  $("installHelp").hidden = false;
+  if ($("login").hidden) addLocal($("installHelp").textContent); // đã đăng nhập: hiện hướng dẫn trong khung chat
+  else $("installHelp").hidden = false;
 }));
 if (!standalone) {
   // iPhone không có nút cài tự động; Android thì hiện hướng dẫn nếu trình duyệt chưa đề nghị cài.
