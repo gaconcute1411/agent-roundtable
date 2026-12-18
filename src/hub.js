@@ -34,6 +34,8 @@ export class Hub {
         pass: hashPassword(u.password), role: "commander", createdAt: Date.now(),
       };
     }
+    // Cảnh báo dựa trên mật khẩu thật đang dùng, không dựa vào việc đã bấm "đổi" hay chưa.
+    for (const u of Object.values(this.db.users)) u.changedPassword = ![...this.defaultPasswords].some((p) => verifyPassword(p, u.pass));
     if (!Object.keys(this.db.rooms).length && Object.keys(this.db.users).length) this.createRoom(null, "Phòng chung");
     this.store.save();
   }
