@@ -71,3 +71,49 @@ details summary { cursor:pointer; color:var(--accent); font-size:14px; margin-to
 }
 .install-btn { margin-left:auto; }
 .card .install-btn { width:100%; margin-top:10px; }
+
+/* v0.3: giai đoạn, 2 luồng, nhiệm vụ, hạn mức */
+.phasebar { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:8px 16px; border-bottom:1px solid var(--line); background:var(--panel); font-size:13px; }
+.phasebar[data-phase=working] { border-left:4px solid var(--ok); }
+.phasebar[data-phase=review] { border-left:4px solid var(--human); }
+.phasebar[data-phase=planning], .phasebar[data-phase=reporting], .phasebar[data-phase=evaluating] { border-left:4px solid var(--accent); }
+.phase-text { font-weight:600; }
+.small-select { width:auto; font-size:13px; padding:3px 6px; }
+button.small.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+button.small.attn { border-color:var(--accent); color:var(--accent); }
+.tabs { display:flex; gap:4px; padding:6px 12px 0; background:var(--panel); border-bottom:1px solid var(--line); }
+.tab { background:transparent; color:var(--muted); border-radius:8px 8px 0 0; padding:6px 12px; font-size:14px; border-bottom:2px solid transparent; }
+.tab.active { color:var(--ink); border-bottom-color:var(--accent); font-weight:600; }
+.tab.unread::after { content:" •"; color:var(--accent); }
+.badge { font-size:11px; padding:0 6px; border-radius:10px; background:var(--bg); border:1px solid var(--line); }
+.tasks { list-style:none; margin:0; padding:8px 16px; border-bottom:1px solid var(--line); max-height:30vh; overflow-y:auto; background:var(--bg); }
+.tasks li { display:flex; align-items:center; gap:8px; padding:4px 0; font-size:13px; flex-wrap:wrap; }
+.tasks li .grow { flex:1; min-width:0; }
+.chip { font-size:11px; padding:1px 8px; border-radius:10px; background:var(--panel); border:1px solid var(--line); }
+.task.running .chip { border-color:var(--accent); color:var(--accent); }
+.task.review .chip { border-color:var(--human); color:var(--human); }
+.task.done .chip { border-color:var(--ok); color:var(--ok); }
+.task.failed .chip { border-color:#b3261e; color:#b3261e; }
+.task.cancelled { opacity:.6; }
+.tag.lead { color:var(--accent); border-color:var(--accent); }
+.usage { display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--muted); }
+.usage .bar { width:42px; height:6px; border-radius:3px; background:var(--line); overflow:hidden; display:inline-block; }
+.usage .bar i { display:block; height:100%; background:var(--ok); }
+.usage.hot { color:#b3261e; } .usage.hot .bar i { background:#b3261e; }
+.list li.agent-row { flex-direction:column; align-items:stretch; gap:3px; padding:7px 0; border-bottom:1px solid var(--line); }
+.grow-row .grow { flex:1; min-width:0; }
+.list.pick li { padding:2px 0; } .list.pick label { margin:0; color:var(--ink); font-size:13px; }
+@media (max-width: 800px) { .phasebar { padding:6px 10px; } .tabs { padding:4px 8px 0; } }
+.msg.system { white-space:pre-line; }
+.install-btn { white-space:nowrap; }
+/* đăng nhập agent bằng email */
+.sheet { position:fixed; inset:0; z-index:50; background:rgba(0,0,0,.45); display:grid; place-items:center; padding:12px; }
+.sheet-card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:16px; width:min(640px, 100%); max-height:92dvh; overflow-y:auto; display:flex; flex-direction:column; gap:8px; }
+.sheet-card form > button { width:100%; padding:11px; margin-top:6px; }
+.ls-status { margin:0; font-weight:600; } .ls-status[data-state=ok] { color:var(--ok); } .ls-status[data-state=failed] { color:#b3261e; }
+.ls-urls { display:flex; flex-direction:column; gap:8px; }
+.ls-url { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:8px; border:1px dashed var(--accent); border-radius:10px; }
+.ls-url .muted { flex-basis:100%; word-break:break-all; }
+a.btn { background:var(--accent); color:#fff; border-radius:8px; padding:8px 14px; text-decoration:none; font-weight:600; }
+.ls-screen { background:#111; color:#e8e8e8; font:12px/1.35 ui-monospace,Menlo,Consolas,monospace; padding:10px; border-radius:8px; max-height:38dvh; min-height:120px; overflow:auto; white-space:pre-wrap; word-break:break-all; margin:0; }
+code.copy { display:block; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px; margin:6px 0; user-select:all; }

@@ -3,6 +3,7 @@ const $ = (id) => document.getElementById(id);
 const COLORS = ["#c2562f", "#2e7d6b", "#7a4fc2", "#b8860b", "#2b6cb0", "#b83280"];
 const ownerColor = {};
 let ws, S = null, roomId = localStorage.getItem("rt:room"), retry = 1000;
+let thread = "main", cache = []; // tin nhắn của project đang mở (cả 2 luồng)
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 
@@ -64,11 +65,13 @@ function connect() {
     const m = JSON.parse(ev.data);
     switch (m.type) {
       case "state": S = m.state; ensureRoom(); render(); break;
-      case "history": if (m.roomId === roomId) { $("messages").replaceChildren(); m.messages.forEach(addMessage); scrollDown(); } break;
-      case "message": if (m.roomId === roomId) addMessage(m.msg); break;
+      case "history": if (m.roomId === roomId) { cache = m.messages; redraw(); } break;
+      case "message": if (m.roomId === roomId) { cache.push(m.msg); if (threadOf(m.msg) === thread) addMessage(m.msg); else markUnread(); } break;
       case "typing": if (m.roomId === roomId) $("typing").textContent = m.agentId ? `${m.name} đang suy nghĩ…` : ""; break;
       case "roomCreated": openRoom(m.roomId); break;
       case "agentCreated": showAgentHelp(m); break;
+      case "pairCode": showPairHelp(m); break;
+      case "login": onLoginEvent(m.session); break;
       case "error": addLocal("Lỗi: " + m.text); break;
       case "notice": addLocal(m.text); break;
     }
@@ -89,10 +92,12 @@ function ensureRoom() {
 }
 
 function openRoom(id) {
+  const switching = id !== roomId;
   roomId = id;
   ws.opened = id;
   localStorage.setItem("rt:room", id);
-  $("messages").replaceChildren();
+  cache = [];
+  if (switching) setThread("main"); else $("messages").replaceChildren();
   $("typing").textContent = "";
   send({ type: "open", roomId: id });
   $("app").classList.remove("menu-open");
@@ -106,6 +111,34 @@ function colorFor(owner) {
 }
 
 function scrollDown() { $("messages").scrollTop = $("messages").scrollHeight; }
+const threadOf = (m) => m.thread || "main";
+function redraw() {
+  $("messages").replaceChildren();
+  cache.filter((m) => threadOf(m) === thread).forEach(addMessage);
+  scrollDown();
+}
+function markUnread() {
+  const other = document.querySelector(`.tab:not(.active)`);
+  other?.classList.add("unread");
+}
+function setThread(t) {
+  thread = t;
+  document.querySelectorAll(".tab").forEach((b) => { b.classList.toggle("active", b.dataset.thread === t); if (b.dataset.thread === t) b.classList.remove("unread"); });
+  $("taskList").hidden = t !== "work";
+  redraw();
+}
+document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => setThread(b.dataset.thread)));
+
+function usageBar(a) {
+  const wrap = el("span", "usage" + (a.usage >= 90 ? " hot" : ""));
+  const bar = el("span", "bar");
+  const fill = el("i");
+  fill.style.width = Math.min(100, a.usage) + "%";
+  bar.append(fill);
+  wrap.append(bar, el("span", null, a.limit?.tokens ? `${a.usage}%` : "∞"));
+  wrap.title = a.limit?.tokens ? `~${a.usage}% của ${a.limit.tokens.toLocaleString("vi")} token / ${a.limit.hours} giờ (ước tính)` : "không giới hạn";
+  return wrap;
+}
 
 function addMessage(m) {
   const box = $("messages");
@@ -120,7 +153,7 @@ function addMessage(m) {
   } else {
     d = el("div", `msg ${m.kind}`);
     const who = el("div", "who", m.authorName);
-    who.append(el("small", null, m.kind === "agent" ? `agent của ${m.ownerName}` : "người chỉ huy"));
+    who.append(el("small", null, m.kind === "agent" ? `agent · ${m.ownerName}` : "người chỉ huy"));
     if (m.kind === "agent") d.style.setProperty("--c", colorFor(m.ownerName));
     d.append(who, el("div", "text", m.text));
   }
@@ -138,15 +171,30 @@ function addLocal(text) {
 function render() {
   const room = S.rooms.find((r) => r.id === roomId);
   const me = S.me;
+  const byId = Object.fromEntries(S.agents.map((a) => [a.id, a]));
   $("meName").textContent = `${me.displayName} (${me.username})`;
   $("weakPw").hidden = !me.weakPassword;
-  $("roomTitle").textContent = room?.name || "Chưa có phòng";
+  $("roomTitle").textContent = room?.name || "Chưa có project";
   document.title = (room?.name ? room.name + " · " : "") + "Agent Roundtable";
   $("exportLink").href = room ? `/api/rooms/${room.id}/export` : "#";
 
   $("roomList").replaceChildren(...S.rooms.map((r) => {
-    const li = el("li", r.id === roomId ? "active" : "", r.name);
+    const li = el("li", r.id === roomId ? "active" : "");
+    li.append(el("span", "grow", r.name), el("span", "tag", r.phaseName));
     li.onclick = () => openRoom(r.id);
+    return li;
+  }));
+
+  // Chọn agent khi tạo project: tick sẵn agent đang kết nối.
+  const picked = new Set([...$("pickAgents").querySelectorAll("input:checked")].map((i) => i.value));
+  const firstDraw = !$("pickAgents").children.length;
+  $("pickAgents").replaceChildren(...S.agents.map((a) => {
+    const li = el("li");
+    const box = el("input"); box.type = "checkbox"; box.value = a.id;
+    box.checked = firstDraw ? a.online : picked.has(a.id);
+    const lab = el("label", "inline");
+    lab.append(box, el("span", "dot" + (a.online ? " on" : "")), el("span", null, `${a.name} · ${a.roleName}`));
+    li.append(lab);
     return li;
   }));
 
@@ -156,37 +204,121 @@ function render() {
     return li;
   }));
 
+  renderHosts();
+  renderAllAgents(room);
+  if (login.agentId) renderLoginForm();
   if (!room) return;
   $("roundsSel").value = String(room.settings.rounds);
   $("pauseBtn").textContent = room.settings.paused ? "Tiếp tục" : "Tạm dừng";
   $("pauseBtn").dataset.cmd = room.settings.paused ? "/resume" : "/pause";
 
-  const inRoom = room.agentIds.map((id) => S.agents.find((a) => a.id === id)).filter(Boolean);
+  const inRoom = room.agentIds.map((id) => byId[id]).filter(Boolean);
   const onlineCount = inRoom.filter((a) => a.online).length;
-  $("roomSub").textContent = `${S.users.length} người · ${inRoom.length} agent (${onlineCount} đang kết nối)`;
+  $("roomSub").textContent = `${room.phaseName} · ${inRoom.length} agent (${onlineCount} đang kết nối)`;
 
   $("roomAgentList").replaceChildren(...(inRoom.length ? inRoom.map((a) => {
     const muted = room.muted.includes(a.id);
     const li = el("li");
     const dot = el("span", "dot" + (a.online && !muted ? " on" : ""));
-    if (a.online && !muted) dot.style.background = colorFor(a.ownerName);
-    li.title = a.persona || "";
-    li.append(dot, el("span", "grow", a.name),
-      el("span", "tag", muted ? "tắt tiếng" : a.online ? `của ${a.ownerName}` : "chưa kết nối"),
+    li.title = a.persona || a.model || "";
+    li.append(dot, el("span", "grow", a.name + (room.leaderId === a.id ? " ★" : "")),
+      el("span", "tag" + (a.role === "leader" || a.role === "vice" ? " lead" : ""), muted ? "tắt tiếng" : a.busy ? "đang làm" : a.roleName),
+      usageBar(a),
       button(muted ? "bật" : "tắt", "small", () => say(`/${muted ? "unmute" : "mute"} ${a.name}`)),
       button("mời ra", "small", () => send({ type: "remove", roomId, agentId: a.id })));
     return li;
-  }) : [el("li", "muted", "Chưa có agent nào. Gọi agent của bạn ở mục bên dưới.")]));
+  }) : [el("li", "muted", "Chưa có agent nào. Gọi agent ở mục bên dưới.")]));
 
-  const mine = S.agents.filter((a) => a.owner === me.username);
-  $("myAgentList").replaceChildren(...(mine.length ? mine.map((a) => {
-    const li = el("li");
-    li.append(el("span", "dot" + (a.online ? " on" : "")), el("span", "grow", a.name),
-      el("span", "tag", a.kind === "bridge" ? (a.online ? "đã đăng nhập" : `đăng nhập: ${a.username}`) : a.kind === "claude" ? a.model : "demo"));
-    if (!room.agentIds.includes(a.id)) li.append(button("gọi vào phòng", "small", () => send({ type: "invite", roomId, agentId: a.id })));
-    li.append(button("xoá", "small", () => { if (confirm(`Xoá hẳn agent ${a.name}?`)) send({ type: "deleteAgent", agentId: a.id }); }));
+  renderPhase(room, inRoom, byId);
+}
+
+function renderAllAgents(room) {
+  $("allAgentList").replaceChildren(...(S.agents.length ? S.agents.map((a) => {
+    const li = el("li", "agent-row");
+    const top = el("div", "row grow-row");
+    top.append(el("span", "dot" + (a.online ? " on" : "")), el("span", "grow", a.name),
+      el("span", "tag" + (a.role === "leader" || a.role === "vice" ? " lead" : ""), a.roleName), usageBar(a));
+    const sub = el("div", "muted small-text",
+      `${a.ownerName}${a.model ? " · " + a.model : ""} · ${a.kind === "bridge" ? (a.online ? `đã đăng nhập${a.email ? " · " + a.email : ""}${a.hostName ? " · máy " + a.hostName : ""}` : a.hostId ? `chờ máy "${a.hostName}" kết nối` : "chưa đăng nhập") : a.kind}` +
+      (a.stats.approved + a.stats.revised + a.stats.failed ? ` · ${a.stats.approved} đạt / ${a.stats.revised} sửa / ${a.stats.failed} không đạt` : ""));
+    const acts = el("div", "row wrap");
+    const canEmail = a.kind === "bridge" && a.canManage && a.family !== "dot";
+    if (room && !room.agentIds.includes(a.id)) acts.append(button("gọi vào project", "small" + (!a.online && canEmail ? " attn" : ""), () => {
+      // Agent chưa kết nối: mở màn hình đăng nhập bằng email, đăng nhập xong tự vào project.
+      if (!a.online && canEmail) openLogin(a, roomId);
+      else send({ type: "invite", roomId, agentId: a.id });
+    }));
+    if (canEmail && !a.online) acts.append(button("đăng nhập email", "small", () => openLogin(a, null)));
+    if (a.hostId && a.canManage) acts.append(button("ngắt", "small", () => { if (confirm(`Ngắt ${a.name} khỏi máy "${a.hostName}"?`)) send({ type: "agentStop", agentId: a.id }); }));
+    if (a.canManage && a.kind === "bridge" && !a.hostId) acts.append(button(a.needsPassword ? "mật khẩu (bridge tay)" : "mật khẩu", "small", () => passwordForm(li, a)));
+    acts.append(button("hạn mức", "small", () => {
+      const v = prompt(`Hạn mức ước tính của ${a.name}: số token mỗi ${a.limit.hours} giờ (0 = không giới hạn)`, a.limit.tokens);
+      if (v != null) send({ type: "setAgentLimit", agentId: a.id, tokens: v, hours: a.limit.hours });
+    }));
+    if (room?.agentIds.includes(a.id)) acts.append(button("% thật", "small", () => {
+      const v = prompt(`${a.name} đang dùng bao nhiêu % hạn mức? (xem ở trang quản lý của dịch vụ)`, a.usage);
+      if (v != null && v !== "") say(`/usage ${a.name} ${parseInt(v, 10) || 0}`);
+    }));
+    if (a.canManage) acts.append(button("xoá", "small", () => { if (confirm(`Xoá hẳn agent ${a.name}?`)) send({ type: "deleteAgent", agentId: a.id }); }));
+    li.append(top, sub, acts);
     return li;
-  }) : [el("li", "muted", "Bạn chưa tạo agent nào.")]));
+  }) : [el("li", "muted", "Chưa có agent nào.")]));
+}
+
+function passwordForm(li, a) {
+  const f = el("form", "row");
+  const inp = el("input"); inp.type = "password"; inp.minLength = 8; inp.required = true; inp.placeholder = "mật khẩu mới (≥ 8 ký tự)"; inp.autocomplete = "new-password";
+  f.append(inp, el("button", "small", "Lưu"));
+  f.onsubmit = (e) => { e.preventDefault(); send({ type: "setAgentPassword", agentId: a.id, password: inp.value }); f.remove(); };
+  li.append(f);
+  inp.focus();
+}
+
+// Thanh giai đoạn: cho biết đang ở bước nào của quy trình và nút cho bước tiếp theo.
+function renderPhase(room, inRoom, byId) {
+  const leaders = inRoom.filter((a) => (a.role === "leader" || a.role === "vice") && a.online && a.usage < 90);
+  const tasks = room.tasks || [];
+  const done = tasks.filter((t) => ["done", "failed", "cancelled"].includes(t.status)).length;
+  const acts = [];
+  const leaderPicker = (cmd, label) => {
+    if (!leaders.length) return [el("span", "muted small-text", "Chưa có Claude/Antigravity nào kết nối và còn hạn mức trong project.")];
+    const sel = el("select", "small-select");
+    leaders.forEach((a) => { const o = el("option", null, `${a.name} (${a.usage}%)`); o.value = a.name; sel.append(o); });
+    if (room.leaderId && leaders.some((a) => a.id === room.leaderId)) sel.value = byId[room.leaderId].name;
+    return [sel, button(label, "small primary", () => say(`/${cmd} ${sel.value}`))];
+  };
+  let text = `Giai đoạn: ${room.phaseName}`;
+  if (room.settings.paused) text += " · đang tạm dừng";
+  switch (room.phase) {
+    case "discussion":
+      text += ` · phản biện ${Math.min(room.debateRounds, room.debateNeeded)}/${room.debateNeeded}`;
+      if (room.debateRounds >= room.debateNeeded) acts.push(...leaderPicker("assign", "Phân việc"));
+      else acts.push(el("span", "muted small-text", "Nhắn ý tưởng để các agent phản biện."));
+      break;
+    case "working":
+      text += ` · chu kỳ ${room.cycle} · ${done}/${tasks.length} nhiệm vụ xong`;
+      acts.push(room.settings.paused ? button("Tiếp tục", "small primary", () => say("/resume")) : button("Dừng", "small danger", () => say("/stop")),
+        button("Báo cáo ngay", "small", () => { if (confirm("Huỷ các nhiệm vụ chưa xong và bắt trưởng nhóm báo cáo luôn?")) say("/report"); }));
+      break;
+    case "review":
+      text += ` · chu kỳ ${room.cycle}`;
+      acts.push(...leaderPicker("evaluate", "Đánh giá & cải thiện"), button("Chủ đề mới", "small", () => say("/discuss")));
+      break;
+    default:
+      acts.push(button("Dừng", "small danger", () => say("/stop")));
+  }
+  $("phaseText").textContent = text;
+  $("phaseBar").dataset.phase = room.phase;
+  $("phaseActions").replaceChildren(...acts);
+
+  $("workBadge").hidden = !tasks.length;
+  $("workBadge").textContent = `${done}/${tasks.length}`;
+  $("taskList").replaceChildren(...(tasks.length ? tasks.map((t, i) => {
+    const li = el("li", "task " + t.status);
+    li.append(el("span", "grow", `#${i + 1} ${t.title}`), el("span", "tag", byId[t.agentId]?.name || "?"),
+      el("span", "chip", t.statusName + (t.revisions ? ` · sửa ${t.revisions}` : "")));
+    return li;
+  }) : [el("li", "muted", "Chưa có nhiệm vụ. Sau 3 đợt phản biện, gọi trưởng nhóm phân việc.")]));
 }
 
 function showAgentHelp(m) {
@@ -194,11 +326,125 @@ function showAgentHelp(m) {
   box.hidden = false;
   if (m.kind !== "bridge") { box.replaceChildren(el("div", null, `Đã tạo agent ${m.name}.`)); return; }
   box.replaceChildren(
-    el("div", null, `Đã tạo tài khoản agent ${m.name} (tên đăng nhập: ${m.username}). Để agent đăng nhập, chạy trên máy có Claude Code:`),
-    el("code", null, `python examples/bridge_agent.py --server ${location.origin} --user ${m.username} --engine claude`),
-    el("div", "muted small-text", "Trên Windows dùng python thay cho python3 nếu cần. Bridge sẽ hỏi mật khẩu của agent. Đổi --engine claude thành codex, api, hoặc dùng --cmd \"lệnh\" cho agent khác."),
+    el("div", null, `Đã tạo tài khoản agent ${m.name} (tên đăng nhập: ${m.username}). Để agent đăng nhập, chạy trên máy có CLI của agent:`),
+    el("code", null, `python examples/bridge_agent.py --server ${location.origin} --user ${m.username} --engine claude --workspace D:\\AgentWork`),
+    el("div", "muted small-text", "Bridge sẽ hỏi mật khẩu của agent. Đổi --engine claude thành codex, gemini, antigravity, manual, hoặc dùng --cmd \"lệnh\". --workspace là thư mục chứa một thư mục riêng cho mỗi project."),
   );
 }
+
+// ---------- máy chạy agent ----------
+const ENGINE_NAMES = { claude: "Claude Code (claude)", codex: "Codex (ChatGPT)", gemini: "Gemini CLI", antigravity: "Antigravity CLI (agy, Gemini Pro)" };
+function renderHosts() {
+  const hosts = S.hosts || [];
+  $("hostList").replaceChildren(...(hosts.length ? hosts.map((h) => {
+    const li = el("li");
+    li.append(el("span", "dot" + (h.online ? " on" : "")), el("span", "grow", `${h.name} · ${h.ownerName}`),
+      el("span", "tag", h.online ? (h.engines.join(", ") || "chưa có CLI") : "đang tắt"));
+    if (h.mine) li.append(button("gỡ", "small", () => { if (confirm(`Gỡ máy "${h.name}"? Agent đăng nhập trên máy này sẽ ngắt.`)) send({ type: "removeHost", hostId: h.id }); }));
+    return li;
+  }) : [el("li", "muted", "Chưa có máy nào. Ghép máy có cài Claude Code / Codex / Antigravity để đăng nhập agent bằng email.")]));
+}
+$("pairBtn").onclick = () => send({ type: "pairCode" });
+function showPairHelp(m) {
+  const box = $("pairHelp");
+  const o = location.origin;
+  const cmd = `mkdir D:\\AgentHost -Force; cd D:\\AgentHost; iwr ${o}/agent/agent_host.py -OutFile agent_host.py; iwr ${o}/agent/bridge_agent.py -OutFile bridge_agent.py; pip install websockets pyte pywinpty; python agent_host.py --server ${o} --pair ${m.code} --dir D:\\AgentHost`;
+  const code = el("code", "copy", cmd);
+  box.hidden = false;
+  box.replaceChildren(
+    el("div", null, `Mã ghép: ${m.code} (hết hạn sau ${m.minutes} phút). Trên máy cần ghép (Windows), mở PowerShell và chạy:`),
+    code,
+    button("Chép lệnh", "small", () => navigator.clipboard?.writeText(cmd).then(() => addLocal("Đã chép lệnh ghép máy."))),
+    el("div", "muted small-text", "Máy của Đức đã dựng sẵn: chỉ cần chạy  D:\\AgentHost\\chay-may-agent.ps1 --server " + o + " --pair " + m.code + " --name May-Duc"),
+    el("div", "muted small-text", "Máy khác cần Python thật (python.org; nếu gõ python mà mở Microsoft Store là chưa cài) và CLI của AI (claude, codex, agy...). Lần sau chỉ cần: python agent_host.py --dir D:\\AgentHost (thêm --server <link mới> nếu link app đổi). Máy macOS/Linux: thay pywinpty bằng ptyprocess."),
+  );
+}
+
+// ---------- đăng nhập agent bằng email ----------
+const login = { agentId: null, inviteTo: null, session: null };
+const LS_STATE = { starting: "Đang mở terminal trên máy...", running: "Mở link bên dưới và đăng nhập bằng email của tài khoản AI.", verifying: "Đang chạy thử...", ok: "Đăng nhập thành công", failed: "Chưa xong", exited: "Lệnh đăng nhập đã thoát", cancelled: "Đã huỷ" };
+
+function openLogin(a, inviteTo) {
+  login.agentId = a.id; login.inviteTo = inviteTo; login.session = null;
+  $("lsForm").email.value = a.email || "";
+  $("lsSession").hidden = true;
+  $("lsForm").hidden = false;
+  $("loginSheet").hidden = false;
+  renderLoginForm(true);
+}
+function renderLoginForm(fresh) {
+  const a = S.agents.find((x) => x.id === login.agentId);
+  if (!a) return closeLogin();
+  $("lsTitle").textContent = `Đăng nhập ${a.name}`;
+  $("lsIntro").textContent = `${a.name} (${a.roleName}, của ${a.ownerName}). Máy chạy agent sẽ mở trang đăng nhập chính chủ của AI; bạn đăng nhập bằng email/Gmail đã đăng ký tài khoản này. App không thấy mật khẩu email.` +
+    (login.inviteTo ? " Đăng nhập xong, agent tự vào project đang mở." : "");
+  if (a.online && login.session?.state === "ok") return;
+  if (!fresh && !$("lsForm").hidden && document.activeElement?.closest("#lsForm")) return; // đang nhập, đừng vẽ lại
+  const f = $("lsForm");
+  const hosts = (S.hosts || []).filter((h) => h.mine && h.online);
+  const prevHost = f.hostId.value, prevEngine = f.engine.value;
+  f.hostId.replaceChildren(...hosts.map((h) => { const o = el("option", null, `${h.name} (${h.engines.join(", ") || "chưa có CLI"})`); o.value = h.id; return o; }));
+  if (prevHost && hosts.some((h) => h.id === prevHost)) f.hostId.value = prevHost;
+  else if (a.hostId && hosts.some((h) => h.id === a.hostId)) f.hostId.value = a.hostId;
+  const host = hosts.find((h) => h.id === f.hostId.value);
+  const engines = host ? host.engines : [];
+  f.engine.replaceChildren(...engines.map((e) => { const o = el("option", null, ENGINE_NAMES[e] || e); o.value = e; return o; }));
+  f.engine.value = engines.includes(prevEngine) && !fresh ? prevEngine : engines.includes(a.engine) ? a.engine : engines[0] || "";
+  const noHost = !hosts.length ? "Bạn chưa có máy chạy agent nào đang bật. Bấm \"+ Ghép máy\" ở menu, chạy lệnh trên máy tính có cài CLI của AI, rồi quay lại đây."
+    : !engines.length ? "Máy này chưa cài CLI nào (claude, codex, gemini, agy)." : "";
+  $("lsNoHost").hidden = !noHost;
+  $("lsNoHost").textContent = noHost;
+  f.querySelector("button").disabled = !!noHost;
+}
+$("lsForm").hostId.onchange = () => renderLoginForm();
+$("lsForm").onsubmit = (e) => {
+  e.preventDefault();
+  const f = e.target;
+  send({ type: "loginStart", agentId: login.agentId, hostId: f.hostId.value, engine: f.engine.value, email: f.email.value, inviteTo: login.inviteTo });
+  $("lsForm").hidden = true;
+  $("lsSession").hidden = false;
+  $("lsStatus").textContent = LS_STATE.starting;
+  $("lsUrls").replaceChildren();
+  $("lsScreen").textContent = "";
+};
+function onLoginEvent(s) {
+  if (s.agentId !== login.agentId || $("loginSheet").hidden) return;
+  login.session = s;
+  $("lsForm").hidden = true;
+  $("lsSession").hidden = false;
+  $("lsStatus").textContent = s.message || LS_STATE[s.state] || s.state;
+  $("lsStatus").dataset.state = s.state;
+  $("lsScreen").textContent = s.screen || "";
+  $("lsScreen").scrollTop = $("lsScreen").scrollHeight;
+  const urls = s.state === "ok" ? [] : s.urls || [];
+  $("lsUrls").replaceChildren(...urls.map((u) => {
+    const row = el("div", "ls-url");
+    const link = el("a", "btn", "Mở trang đăng nhập");
+    link.href = u; link.target = "_blank"; link.rel = "noopener";
+    row.append(link, button("Mở trên máy tính chạy agent", "small", () => send({ type: "loginOpen", sessionId: s.id, url: u })), el("div", "muted small-text", u.length > 90 ? u.slice(0, 90) + "…" : u));
+    return row;
+  }));
+  const live = ["starting", "running", "exited", "failed", "verifying"].includes(s.state);
+  $("lsInput").hidden = !["running"].includes(s.state);
+  document.querySelector(".ls-keys").hidden = s.state !== "running";
+  $("lsVerify").hidden = !["running", "exited", "failed"].includes(s.state);
+  $("lsCancel").textContent = live ? "Huỷ" : "Đóng";
+  if (s.state === "ok") $("lsStatus").textContent = `✓ ${s.agentName} đã đăng nhập${s.email ? " bằng " + s.email : ""}. Đang kết nối vào app…`;
+}
+$("lsInput").onsubmit = (e) => {
+  e.preventDefault();
+  if (!login.session) return;
+  send({ type: "loginInput", sessionId: login.session.id, text: e.target.text.value });
+  e.target.text.value = "";
+};
+document.querySelectorAll(".ls-keys [data-key]").forEach((b) => b.addEventListener("click", () => login.session && send({ type: "loginInput", sessionId: login.session.id, key: b.dataset.key })));
+$("lsVerify").onclick = () => login.session && send({ type: "loginVerify", sessionId: login.session.id });
+$("lsCancel").onclick = () => {
+  if (login.session && ["starting", "running", "exited", "failed", "verifying"].includes(login.session.state)) send({ type: "loginCancel", sessionId: login.session.id });
+  closeLogin();
+};
+$("lsClose").onclick = () => closeLogin();
+function closeLogin() { $("loginSheet").hidden = true; login.agentId = null; login.session = null; }
 
 // ---------- thao tác ----------
 $("sayForm").onsubmit = (e) => {
@@ -228,8 +474,11 @@ $("pwForm").onsubmit = (e) => {
 };
 $("roomForm").onsubmit = (e) => {
   e.preventDefault();
-  send({ type: "createRoom", name: e.target.name.value });
+  const agentIds = [...$("pickAgents").querySelectorAll("input:checked")].map((i) => i.value);
+  send({ type: "createRoom", name: e.target.name.value, agentIds });
   e.target.reset();
+  $("newProjectBox").open = false;
+  $("pickAgents").replaceChildren();
 };
 
 const form = $("agentForm");
@@ -241,6 +490,7 @@ form.kind.onchange = syncKind; syncKind();
 form.onsubmit = (e) => {
   e.preventDefault();
   const agent = Object.fromEntries(new FormData(form));
+  agent.shared = form.shared.checked;
   send({ type: "createAgent", agent, inviteTo: form.invite.checked ? roomId : null });
   form.name.value = ""; form.persona.value = ""; form.password.value = ""; form.username.value = "";
 };

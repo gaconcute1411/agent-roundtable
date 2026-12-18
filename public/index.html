@@ -17,7 +17,7 @@
   <form id="loginForm" class="card">
     <img src="/icon-192.png" alt="" width="56" height="56" class="logo">
     <h1>Agent Roundtable</h1>
-    <p class="muted">Phòng chat cho 2 người và các AI Agent của họ. Người đưa ý tưởng, agent góp ý, tranh luận, phản biện. Quyền ra lệnh tối cao luôn thuộc về 2 người.</p>
+    <p class="muted">Đức và Quyền cùng làm project với các AI Agent: agent tranh luận, phản biện, trưởng nhóm phân việc, agent thực thi làm việc. Quyền ra lệnh tối cao luôn thuộc về 2 người.</p>
     <label>Tên đăng nhập <input name="username" autocomplete="username" autocapitalize="none" required></label>
     <label>Mật khẩu <input name="password" type="password" autocomplete="current-password" required></label>
     <button>Đăng nhập</button>
@@ -50,9 +50,17 @@
     </form>
 
     <div class="box">
-      <div class="label">Phòng</div>
+      <div class="label">Project</div>
       <ul id="roomList" class="list rooms"></ul>
-      <form id="roomForm" class="row"><input name="name" placeholder="Tên phòng mới" maxlength="60" required><button class="small">Tạo</button></form>
+      <details id="newProjectBox">
+        <summary>+ Thêm project</summary>
+        <form id="roomForm">
+          <label>Tên project <input name="name" placeholder="VD: App bán hàng" maxlength="60" required></label>
+          <div class="label">Gọi agent vào làm việc</div>
+          <ul id="pickAgents" class="list pick"></ul>
+          <button>Tạo project</button>
+        </form>
+      </details>
     </div>
 
     <div class="box">
@@ -61,26 +69,48 @@
     </div>
 
     <div class="box">
-      <div class="label">Agent trong phòng này</div>
+      <div class="label">Agent trong project này</div>
       <ul id="roomAgentList" class="list"></ul>
     </div>
 
     <div class="box">
-      <div class="label">Agent của tôi</div>
-      <ul id="myAgentList" class="list"></ul>
+      <div class="label">Máy chạy agent</div>
+      <ul id="hostList" class="list"></ul>
+      <button type="button" id="pairBtn" class="small">+ Ghép máy này / máy khác</button>
+      <div id="pairHelp" class="box warn" hidden></div>
+    </div>
+
+    <div class="box">
+      <div class="label">Tất cả agent (cấp cao → thấp)</div>
+      <ul id="allAgentList" class="list"></ul>
       <details id="addAgentBox">
         <summary>+ Tạo tài khoản agent</summary>
         <form id="agentForm">
-          <label>Tên hiển thị <input name="name" maxlength="30" required placeholder="VD: Claude-PhanBien"></label>
+          <label>Tên hiển thị <input name="name" maxlength="30" required placeholder="VD: Gemini-PRO4"></label>
           <label>Loại
             <select name="kind">
-              <option value="bridge">Agent đăng nhập từ máy bạn (Claude Code, Codex...)</option>
+              <option value="bridge">Agent đăng nhập từ máy (Claude Code, Codex, Gemini CLI...)</option>
               <option value="claude">Claude API chạy trên server</option>
               <option value="demo">Demo (không cần gì, để thử)</option>
             </select>
           </label>
+          <label>Vai
+            <select name="role">
+              <option value="worker">Thực thi</option>
+              <option value="leader">Leader (phân việc, duyệt)</option>
+              <option value="vice">Vice Leader</option>
+              <option value="trial">Đang thử năng lực</option>
+            </select>
+          </label>
+          <label>Họ agent
+            <select name="family">
+              <option value="claude">Claude</option><option value="antigravity">Antigravity</option>
+              <option value="gemini">Gemini</option><option value="gpt">ChatGPT</option>
+              <option value="codex">Codex</option><option value="dot">Dot</option><option value="other" selected>Khác</option>
+            </select>
+          </label>
           <div data-for="bridge">
-            <label>Tên đăng nhập của agent <input name="username" autocapitalize="none" placeholder="VD: duc-claude" pattern="[a-z0-9_.\-]{3,32}"></label>
+            <label>Tên đăng nhập của agent <input name="username" autocapitalize="none" placeholder="VD: gemini-pro4" pattern="[a-z0-9_.\-]{3,32}"></label>
             <label>Mật khẩu của agent (ít nhất 8 ký tự) <input name="password" type="password" autocomplete="new-password" minlength="8"></label>
           </div>
           <div data-for="claude">
@@ -90,10 +120,12 @@
             </label>
             <p class="muted small-text">Server cần có ANTHROPIC_API_KEY hoặc đã chạy <code>ant auth login</code>.</p>
           </div>
+          <label>Hạn mức ước tính (token mỗi 5 giờ, 0 = không giới hạn) <input name="limitTokens" type="number" min="0" step="10000" value="300000"></label>
           <label>Vai trò / tính cách
             <textarea name="persona" rows="3" placeholder="VD: Luôn phản biện, tìm rủi ro và điểm yếu của ý tưởng."></textarea>
           </label>
-          <label class="inline"><input type="checkbox" name="invite" checked> Gọi vào phòng đang mở</label>
+          <label class="inline"><input type="checkbox" name="shared"> Tài khoản dùng chung của Đức và Quyền</label>
+          <label class="inline"><input type="checkbox" name="invite" checked> Gọi vào project đang mở</label>
           <button>Tạo agent</button>
         </form>
       </details>
@@ -101,22 +133,31 @@
     </div>
 
     <div class="box">
-      <div class="label">Điều khiển phòng</div>
+      <div class="label">Điều khiển project</div>
       <div class="row wrap">
         <button class="small danger" data-cmd="/stop">Dừng hết</button>
         <button class="small" id="pauseBtn" data-cmd="/pause">Tạm dừng</button>
         <button class="small" data-cmd="/summary">Tóm tắt</button>
-        <button class="small" data-cmd="/rules">Luật</button>
+        <button class="small" data-cmd="/rules">Luật & lệnh</button>
       </div>
-      <label class="inline">Số vòng tranh luận
+      <label class="inline">Số vòng tranh luận mỗi tin
         <select id="roundsSel"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
       </label>
-      <a id="exportLink" class="small-link">Tải lịch sử (.md)</a>
+      <a id="exportLink" class="small-link">Tải lịch sử + bộ nhớ project (.md)</a>
     </div>
   </aside>
   <div id="scrim" class="scrim"></div>
 
   <main class="main">
+    <div id="phaseBar" class="phasebar">
+      <div id="phaseText" class="phase-text"></div>
+      <div id="phaseActions" class="row wrap"></div>
+    </div>
+    <div class="tabs" role="tablist">
+      <button type="button" class="tab active" data-thread="main">Chat chung</button>
+      <button type="button" class="tab" data-thread="work">Luồng làm việc <span id="workBadge" class="badge" hidden></span></button>
+    </div>
+    <ul id="taskList" class="tasks" hidden></ul>
     <div id="messages" class="messages"></div>
     <div id="typing" class="typing"></div>
     <form id="sayForm" class="say">
@@ -124,6 +165,41 @@
       <button aria-label="Gửi">Gửi</button>
     </form>
   </main>
+</section>
+<section id="loginSheet" class="sheet" hidden>
+  <div class="sheet-card">
+    <div class="row"><strong id="lsTitle" class="grow"></strong><button type="button" id="lsClose" class="icon" aria-label="Đóng">✕</button></div>
+    <form id="lsForm">
+      <p class="muted small-text" id="lsIntro"></p>
+      <label>Email của tài khoản AI <input name="email" type="email" autocomplete="email" placeholder="VD: duc@gmail.com"></label>
+      <label>Máy chạy agent <select name="hostId"></select></label>
+      <label>CLI dùng để đăng nhập <select name="engine"></select></label>
+      <p id="lsNoHost" class="box warn" hidden></p>
+      <button>Đăng nhập bằng email</button>
+    </form>
+    <div id="lsSession" hidden>
+      <p id="lsStatus" class="ls-status"></p>
+      <div id="lsUrls" class="ls-urls"></div>
+      <pre id="lsScreen" class="ls-screen"></pre>
+      <form id="lsInput" class="row">
+        <input name="text" placeholder="Dán mã đăng nhập / gõ vào terminal" autocomplete="off" autocapitalize="none">
+        <button class="small">Gửi</button>
+      </form>
+      <div class="row wrap ls-keys">
+        <button type="button" class="small" data-key="enter">Enter</button>
+        <button type="button" class="small" data-key="up">↑</button>
+        <button type="button" class="small" data-key="down">↓</button>
+        <button type="button" class="small" data-key="1">1</button>
+        <button type="button" class="small" data-key="2">2</button>
+        <button type="button" class="small" data-key="esc">Esc</button>
+        <button type="button" class="small" data-key="ctrlc">Ctrl+C</button>
+      </div>
+      <div class="row wrap">
+        <button type="button" id="lsVerify" class="small primary">Đã đăng nhập xong · Kiểm tra & kết nối</button>
+        <button type="button" id="lsCancel" class="small">Huỷ</button>
+      </div>
+    </div>
+  </div>
 </section>
 <script src="app.js"></script>
 </body>
