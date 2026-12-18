@@ -1,6 +1,7 @@
 :root { --bg:#f6f5f2; --panel:#fff; --ink:#1d1d1f; --muted:#6b6b70; --line:#e4e2dc; --accent:#c2562f; --human:#1f4fbf; --sys:#8a8a8f; }
 @media (prefers-color-scheme: dark) { :root { --bg:#17171a; --panel:#212125; --ink:#ececef; --muted:#9a9aa2; --line:#33333a; --human:#7ea2ff; --sys:#7d7d85; } }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
 button { font:inherit; background:var(--accent); color:#fff; border:0; border-radius:8px; padding:8px 14px; cursor:pointer; }
 button.small { padding:4px 10px; font-size:13px; background:transparent; color:var(--ink); border:1px solid var(--line); }
