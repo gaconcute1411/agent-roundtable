@@ -1,2 +1,11 @@
 node_modules/
 data/
+__pycache__/
+agent-workspaces/
+agent-host/
+host.json
+accounts/
+.credentials.json
+auth.json
+HANDOFF-LOCAL.md
+.env
