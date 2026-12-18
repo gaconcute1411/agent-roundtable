@@ -118,6 +118,9 @@ bridge.kill();
 check(await waitFor(() => duc.msgs.some((m) => m.kind === "status" && !m.online && m.text.includes("Duc-Claude đã ngắt kết nối"))), "trạng thái trong chat: agent đã ngắt kết nối");
 
 // --- đổi mật khẩu ---
+send(duc, { type: "changePassword", oldPassword: "88888888", newPassword: "88888888" });
+await sleep(200);
+check(duc.events.some((e) => e.type === "error" && e.text.includes("khác mật khẩu cũ")), "không cho đặt lại đúng mật khẩu cũ / mặc định");
 send(duc, { type: "changePassword", oldPassword: "88888888", newPassword: "mat-khau-moi-123" });
 await sleep(300);
 check(!(await login("nhduc1411", "88888888")) && !!(await login("nhduc1411", "mat-khau-moi-123")), "đổi mật khẩu hoạt động");

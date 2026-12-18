@@ -25,6 +25,7 @@ export class Hub {
     this.runs = new Map(); // roomId -> { controller, id }
     this.pending = new Map(); // turnId -> { agentId, resolve, reject, timer }
     this.runCounter = 0;
+    this.defaultPasswords = new Set(defaultUsers.map((u) => String(u.password)));
     for (const u of defaultUsers) {
       const username = clean(u.username, 32).toLowerCase();
       if (!USERNAME_RE.test(username) || this.db.users[username]) continue;
@@ -66,6 +67,7 @@ export class Hub {
   changePassword(user, oldPw, newPw) {
     if (!verifyPassword(oldPw, user.pass)) throw new Error("Mật khẩu cũ không đúng.");
     if (String(newPw).length < 8) throw new Error("Mật khẩu mới cần ít nhất 8 ký tự.");
+    if (newPw === oldPw || this.defaultPasswords.has(String(newPw))) throw new Error("Mật khẩu mới phải khác mật khẩu cũ và khác mật khẩu mặc định.");
     user.pass = hashPassword(newPw);
     user.changedPassword = true;
     this.store.save();
