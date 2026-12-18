@@ -1,0 +1,14 @@
+{
+  "_note": "Các tài khoản agent tạo sẵn ở lần chạy đầu, xếp từ cấp cao nhất đến thấp nhất. Chưa có mật khẩu: chủ tài khoản (hoặc bất kỳ ai với tài khoản dùng chung) bấm 'mật khẩu' trong app để đặt, rồi bridge mới đăng nhập được. limitTokens là hạn mức ƯỚC TÍNH mỗi limitHours giờ (0 = không giới hạn); chỉnh lại trong app cho khớp gói thật.",
+  "agents": [
+    { "name": "Claude-PRO1", "owner": "nhduc1411", "role": "leader", "family": "claude", "model": "Claude · Leader", "limitTokens": 300000, "limitHours": 5 },
+    { "name": "Claude-PRO2", "owner": "nsquyen3003", "role": "leader", "family": "claude", "model": "Claude · Leader", "limitTokens": 300000, "limitHours": 5 },
+    { "name": "Antigravity", "owner": "shared", "role": "vice", "family": "antigravity", "model": "Antigravity · Vice Leader · dùng vừa phải", "limitTokens": 200000, "limitHours": 5 },
+    { "name": "Gemini-PRO1", "owner": "nhduc1411", "role": "worker", "family": "gemini", "model": "Gemini neon", "limitTokens": 300000, "limitHours": 5 },
+    { "name": "Gemini-PRO2", "owner": "nsquyen3003", "role": "worker", "family": "gemini", "model": "Gemini neon", "limitTokens": 300000, "limitHours": 5 },
+    { "name": "Gemini-PRO3", "owner": "nsquyen3003", "role": "worker", "family": "gemini", "model": "Gemini neon", "limitTokens": 300000, "limitHours": 5 },
+    { "name": "GPT-BSN", "owner": "shared", "role": "worker", "family": "gpt", "model": "ChatGPT gpt-6.2 sol", "limitTokens": 300000, "limitHours": 5 },
+    { "name": "Codex-BSN", "owner": "shared", "role": "worker", "family": "codex", "model": "Codex luna · high", "limitTokens": 300000, "limitHours": 5 },
+    { "name": "Dot", "owner": "shared", "role": "trial", "family": "dot", "model": "Dot (trong ChatGPT) · đang thử năng lực", "limitTokens": 0, "limitHours": 5 }
+  ]
+}
