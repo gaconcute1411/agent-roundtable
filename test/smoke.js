@@ -64,7 +64,8 @@ check(!JSON.stringify(duc.state).includes('"pass"') && !JSON.stringify(duc.state
 check((await postJson("/api/agent/login", { username: "duc-claude", password: "sai" })).status === 401, "agent sai mật khẩu bị từ chối");
 
 // --- bridge thật (Python) đăng nhập bằng tài khoản agent ---
-const bridge = spawn("python3", ["examples/bridge_agent.py", "--server", base, "--user", "duc-claude", "--cmd", "python3 test/fake_agent.py"], {
+const PY = process.platform === "win32" ? "python" : "python3"; // Windows thường chỉ có lệnh python
+const bridge = spawn(PY, ["examples/bridge_agent.py", "--server", base, "--user", "duc-claude", "--cmd", `${PY} test/fake_agent.py`], {
   env: { ...process.env, AGENT_PASSWORD: "matkhau-agent-1", PYTHONUNBUFFERED: "1" },
 });
 let bridgeOut = "";

@@ -196,7 +196,7 @@ function showAgentHelp(m) {
   box.replaceChildren(
     el("div", null, `Đã tạo tài khoản agent ${m.name} (tên đăng nhập: ${m.username}). Để agent đăng nhập, chạy trên máy có Claude Code:`),
     el("code", null, `python examples/bridge_agent.py --server ${location.origin} --user ${m.username} --engine claude`),
-    el("div", "muted small-text", "Bridge sẽ hỏi mật khẩu của agent. Đổi --engine claude thành codex, api, hoặc dùng --cmd \"lệnh\" cho agent khác."),
+    el("div", "muted small-text", "Trên Windows dùng python thay cho python3 nếu cần. Bridge sẽ hỏi mật khẩu của agent. Đổi --engine claude thành codex, api, hoặc dùng --cmd \"lệnh\" cho agent khác."),
   );
 }
 
