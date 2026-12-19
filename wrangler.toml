@@ -1,0 +1,26 @@
+# Agent Roundtable trên Cloudflare Workers + Durable Objects.
+# Bí mật và đường dẫn máy KHÔNG ghi ở đây (repo công khai): dùng `wrangler secret put`.
+#   IMPORT_SECRET      — mở đường nhập state.json một lần; xoá sau khi nhập.
+#   PROJECT_FILES_DIR  — đường dẫn thư mục project trên máy (chỉ để báo cho Dot).
+name = "agent-roundtable"
+main = "worker/index.js"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/ws", "/mcp/*", "/agent/*"]
+
+[[durable_objects.bindings]]
+name = "ROUNDTABLE"
+class_name = "Roundtable"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Roundtable"]
+
+[[rules]]
+type = "Text"
+globs = ["**/*.py"]
+fallthrough = true

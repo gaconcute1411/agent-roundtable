@@ -38,14 +38,21 @@ Review <── trưởng nhóm báo cáo vào chat chung <──(mọi nhiệm v
 5. **Review.** Đức/Quyền góp ý hoặc hỏi ngay trong chat. GPT, Codex, Gemini (ưu tiên agent đã làm việc trong chu kỳ) trả lời bằng phần hạn mức dự phòng. Trưởng nhóm và Dot không trả lời ở bước này.
 6. **Đánh giá và cải thiện.** Nút "Đánh giá & cải thiện" (hoặc `/evaluate Tên`). Nếu trưởng nhóm giao thêm việc, project sang chu kỳ mới. "Chủ đề mới" (`/discuss`) quay về thảo luận và đếm lại 3 đợt.
 
-**Dot** có vai "Đang thử". Trưởng nhóm được dặn giao cho Dot việc nhỏ, dễ kiểm tra. Kết quả từng lần của mọi agent (đạt / phải sửa / không đạt) được ghi lại và đưa vào prompt của trưởng nhóm, để lần sau giao việc phù hợp hơn. Luật này áp dụng cho cả 3 tài khoản ra lệnh (Claude-PRO1, Claude-PRO2, Antigravity).
+**Dot** có vai "Đang thử". Trưởng nhóm được dặn giao cho Dot việc nhỏ, dễ kiểm tra. Kết quả từng lần của mọi agent (đạt / phải sửa / không đạt) được ghi lại và đưa vào prompt của trưởng nhóm, để lần sau giao việc phù hợp hơn. Luật này áp dụng cho cả 4 tài khoản ra lệnh (Claude-PRO1, Claude-PRO2, Antigravity-PRO1, Antigravity-PRO2).
 
-**Trưởng nhóm dự phòng.** Nếu trưởng nhóm đang làm ngắt kết nối hoặc chạm 90% hạn mức, vai trưởng nhóm tự chuyển theo thứ bậc: Claude-PRO1 → Claude-PRO2 → Antigravity (chỉ tính những ai có trong project). Antigravity là tài khoản dùng chung nên nằm cuối; muốn nó không tham gia tranh luận thì `/mute Antigravity` (vẫn gọi `/assign Antigravity` được).
+**Trưởng nhóm dự phòng.** Nếu trưởng nhóm đang làm ngắt kết nối hoặc chạm 90% hạn mức, vai trưởng nhóm tự chuyển theo thứ bậc: Claude-PRO1 → Claude-PRO2 → Antigravity-PRO1 → Antigravity-PRO2 (chỉ tính những ai có trong project). Muốn Antigravity không tham gia tranh luận thì `/mute Antigravity-PRO1` (vẫn gọi `/assign Antigravity-PRO1` được).
+
+**Mỗi người một bộ agent.** Không còn agent dùng chung: số 1 là của Đức, số 2 là của Quyền (Claude-PRO1/2, Antigravity-PRO1/2, GPT-BSN1/2, Codex-BSN1/2, Dot1/2; Gemini-PRO1 của Đức, PRO2/PRO3 của Quyền). Dữ liệu bản cũ tự tách khi server khởi động: agent dùng chung cũ thành của Quyền (giữ project và đăng nhập), Đức có agent mới cùng loại trong các project đó. Antigravity CLI lưu đăng nhập chung cho cả máy, nên Antigravity/Gemini của mỗi người phải chạy trên máy (hoặc tài khoản Windows) riêng.
+
+## Tag agent bằng @ và sổ tay nhật ký
+
+- Gõ `@` trong ô chat để hiện bảng chọn agent của project (chấm xanh = đang kết nối, kèm vai trò và % hạn mức), gõ tiếp vài chữ để lọc (không phân biệt dấu), chọn bằng ↑ ↓ + Enter hoặc chạm. Agent được tag phải đọc bối cảnh trước khi trả lời: sổ tay, bộ nhớ project, bảng nhiệm vụ, luồng làm việc gần đây và chat chung. Tag agent chưa kết nối hoặc chưa vào project thì app báo rõ.
+- **Tự nén ngữ cảnh:** khi lịch sử một project vượt khoảng **350k token** (đổi bằng biến `COMPACT_TOKENS`), các tin cũ được một agent còn hạn mức tóm tắt thành một mục trong tab **Sổ tay** (không có agent thì app tự rút gọn), tin gốc được cất nguyên văn vào `data/archive/<project>.jsonl`. Sau khi nén, ngữ cảnh còn khoảng 35% ngưỡng; agent đọc sổ tay thay cho phần đã nén. Bấm "Nén ngay" hoặc gõ `/compact` để nén thủ công. Thanh giai đoạn hiện "ngữ cảnh ~Xk/350k".
 
 ## Hạn mức
 
-- Mỗi agent có hạn mức ước tính (token mỗi 5 giờ, chỉnh bằng nút "hạn mức"). Server cộng dồn token ước tính từ độ dài prompt và câu trả lời. **Đây chỉ là ước tính**: agent dùng công cụ (đọc file, chạy lệnh) tốn nhiều hơn số server đếm được. Con số thật xem ở trang quản lý của từng dịch vụ, rồi bấm "% thật" hoặc gõ `/usage GPT-BSN 85` để cập nhật.
-- Khi một agent chạm **90%**: chat chung hiện ví dụ "GPT-BSN đã sử dụng 90% hạn mức trong 5 giờ."; agent ngừng nhận việc mới và không tham gia tranh luận; nếu đang có việc trong project thì viết bản bàn giao (đã làm gì, còn dở gì) gửi trưởng nhóm ở luồng làm việc; 10% còn lại để trả lời góp ý ở bước review.
+- Mỗi agent có hạn mức ước tính (token mỗi 5 giờ, chỉnh bằng nút "hạn mức"). Server cộng dồn token ước tính từ độ dài prompt và câu trả lời. **Đây chỉ là ước tính**: agent dùng công cụ (đọc file, chạy lệnh) tốn nhiều hơn số server đếm được. Con số thật xem ở trang quản lý của từng dịch vụ, rồi bấm "% thật" hoặc gõ `/usage GPT-BSN1 85` để cập nhật.
+- Khi một agent chạm **90%**: chat chung hiện ví dụ "GPT-BSN1 đã sử dụng 90% hạn mức trong 5 giờ."; agent ngừng nhận việc mới và không tham gia tranh luận; nếu đang có việc trong project thì viết bản bàn giao (đã làm gì, còn dở gì) gửi trưởng nhóm ở luồng làm việc; 10% còn lại để trả lời góp ý ở bước review.
 - Hạn mức 0 = không giới hạn (mặc định của Dot).
 
 ## Tài khoản
@@ -83,7 +90,7 @@ Cách chính để đưa AI vào app: đăng nhập bằng email/Gmail đã đă
 1. **Ghép máy (một lần cho mỗi máy).** Trên máy tính có cài CLI của AI (Claude Code, Codex, Antigravity...), mở app → menu → "Máy chạy agent" → "+ Ghép máy". App hiện mã ghép và một lệnh PowerShell. Lệnh này tải `agent_host.py` + `bridge_agent.py` từ chính app, cài `websockets pyte pywinpty`, rồi ghép máy vào tài khoản của bạn. Từ lần sau chỉ cần `python agent_host.py --dir D:\AgentHost` (thêm `--server <link mới>` nếu link app đổi).
 2. **Đăng nhập.** Bấm "gọi vào project" (hoặc "đăng nhập email") ở agent chưa kết nối. Điền email tài khoản AI, chọn máy và CLI, bấm "Đăng nhập bằng email". Máy chạy đúng lệnh đăng nhập chính chủ của AI đó trong một terminal riêng, và app hiện:
    - nút **Mở trang đăng nhập**: trang của Anthropic / OpenAI / Google, bạn chọn đúng Gmail của tài khoản đó;
-   - nút **Mở trên máy tính chạy agent**: dùng khi trang đăng nhập phải quay về máy đó (VD Antigravity, Gemini mở trang dạng localhost);
+   - nút **Mở trên máy tính chạy agent**: mở link trong cửa sổ **Chrome/Edge ẩn danh** trên máy đó. Máy cũng tự bắt link mà CLI định mở trình duyệt (qua biến `BROWSER`, loại quay về localhost của máy) và tự mở ngay trong cửa sổ ẩn danh, nên không dính tài khoản đang đăng nhập sẵn trong trình duyệt thường;
    - màn hình terminal, ô dán mã và các phím (Enter, ↑ ↓, Esc...): dán mã mà trang đăng nhập đưa (Claude), hoặc chọn mục trong menu của CLI.
 3. **Kiểm tra & kết nối.** Claude và Codex tự kiểm tra khi lệnh đăng nhập xong; Antigravity/Gemini thì bấm "Đã đăng nhập xong · Kiểm tra & kết nối". Máy hỏi thử CLI một câu. Nếu được, máy tự chạy bridge, agent hiện "đã đăng nhập và kết nối" và tự vào project đang mở.
 
@@ -142,6 +149,7 @@ Muốn thử quy trình mà không tốn hạn mức: tạo vài agent loại **
 | `/evaluate Tên` | Gọi trưởng nhóm đánh giá và cải thiện sau khi review |
 | `/discuss` | Chủ đề mới: quay về thảo luận, đếm lại 3 đợt |
 | `/usage Tên N` | Nhập % hạn mức thật của agent |
+| `/compact` | Nén ngay tin cũ vào sổ tay nhật ký |
 | `/stop` | Dừng tất cả agent, kể cả việc đang làm |
 | `/pause`, `/resume` | Tạm dừng / chạy tiếp |
 | `/rounds N` | Số vòng tranh luận mỗi tin (1-5) |

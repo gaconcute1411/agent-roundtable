@@ -65,7 +65,7 @@ Luật quyền hạn (server giữ bằng code): chỉ người chỉ huy ra l�
 
 ## 5. Việc tiếp theo (theo thứ tự ưu tiên)
 
-1. **Đăng nhập Claude không lỗi:** trong `agent_host.py`, với engine claude đặt `BROWSER` thành script ghi URL; gửi URL localhost lên web; nút "Mở trên máy tính chạy agent" mở URL đó bằng Chrome/Edge ẩn danh (`--incognito` / `--inprivate`). Ẩn link `code=true` hoặc đánh dấu "dự phòng".
+1. ~~Đăng nhập Claude không lỗi~~ **(đã làm 18/12 tối):** `agent_host.py` đặt `BROWSER` thành script ghi URL cho mọi lần đăng nhập, đưa link localhost lên đầu và tự mở trong Chrome/Edge ẩn danh. Cần thử thật với `agy` và `codex login` (chưa biết hai CLI này có dùng `BROWSER` không; nếu không, chúng tự mở trình duyệt mặc định).
 2. Cài Antigravity CLI (`agy`) trên máy của Đức và Quyền để đăng nhập Gemini-PRO1/2/3 và Antigravity.
 3. Codex-BSN / GPT-BSN: quản trị ChatGPT Business bật "device code login"; tìm đường dẫn Codex không phụ thuộc phiên bản app (đường dẫn trong WindowsApps đổi khi app cập nhật) hoặc cài Codex CLI bằng npm.
 4. Chạy server, đường hầm và máy chạy agent như dịch vụ tự khởi động (Task Scheduler), dùng Cloudflare Tunnel có tên để link không đổi.
