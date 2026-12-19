@@ -38,6 +38,14 @@ export class Roundtable extends DurableObject {
   }
 
   async fetch(request) {
+    // Worker đã chạy mã mới hơn DO này: phục vụ xong yêu cầu rồi tự khởi động lại để nạp mã mới
+    // (dữ liệu nằm trong SQLite nên giữ nguyên; trình duyệt và máy chạy agent tự nối lại).
+    const newer = request.headers.get("x-rt-code"), mine = this.env.CF_VERSION?.timestamp;
+    if (newer && mine && Date.parse(newer) > Date.parse(mine) && !this.restarting) {
+      this.restarting = true;
+      this.store.flush?.();
+      setTimeout(() => this.ctx.abort("nạp mã mới"), 1000);
+    }
     const url = new URL(request.url);
     const path = url.pathname;
     const headers = Object.fromEntries([...request.headers].map(([k, v]) => [k.toLowerCase(), v]));

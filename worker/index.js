@@ -7,7 +7,11 @@ const DYNAMIC = /^\/(api\/|ws$|mcp\/|agent\/)/;
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
-    if (DYNAMIC.test(pathname)) return env.ROUNDTABLE.get(env.ROUNDTABLE.idFromName("main")).fetch(request);
+    if (DYNAMIC.test(pathname)) {
+      const req = new Request(request);
+      if (env.CF_VERSION?.timestamp) req.headers.set("x-rt-code", env.CF_VERSION.timestamp);
+      return env.ROUNDTABLE.get(env.ROUNDTABLE.idFromName("main")).fetch(req);
+    }
     return env.ASSETS.fetch(request);
   },
 };
