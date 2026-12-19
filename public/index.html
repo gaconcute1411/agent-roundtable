@@ -18,7 +18,7 @@
     <img src="/icon-192.png" alt="" width="56" height="56" class="logo">
     <h1>Agent Roundtable</h1>
     <p class="muted">Đức và Quyền cùng làm project với các AI Agent: agent tranh luận, phản biện, trưởng nhóm phân việc, agent thực thi làm việc. Quyền ra lệnh tối cao luôn thuộc về 2 người.</p>
-    <label>Tên đăng nhập <input name="username" autocomplete="username" autocapitalize="none" required></label>
+    <label>Tên đăng nhập hoặc tên (VD: nhduc1411 hoặc Đức) <input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
     <label>Mật khẩu <input name="password" type="password" autocomplete="current-password" required></label>
     <button>Đăng nhập</button>
     <p id="loginErr" class="err"></p>
@@ -37,6 +37,7 @@
   <aside id="side" class="side">
     <div class="me">
       <div><strong id="meName"></strong> <span class="tag cmd">chỉ huy</span></div>
+      <label class="lend-tick" title="Tick thì người kia tag và giao việc thẳng cho GPT/Luna của bạn ở mọi project. Claude, Antigravity, Dot không bao giờ cho mượn theo cách này."><input type="checkbox" id="lendGptBox"> <span>Cho mượn GPT/Luna của tôi (mọi project)</span></label>
       <div class="row">
         <button id="pwBtn" class="small">Đổi mật khẩu</button>
         <button id="logoutBtn" class="small">Đăng xuất</button>
@@ -146,7 +147,7 @@
       <a id="exportLink" class="small-link">Tải lịch sử + bộ nhớ project (.md)</a>
     </div>
   </aside>
-  <div id="scrim" class="scrim"></div>
+  <button type="button" id="scrim" class="scrim" aria-label="Đóng menu điều hướng"></button>
 
   <main class="main">
     <div id="phaseBar" class="phasebar">
@@ -156,12 +157,14 @@
     <div class="tabs" role="tablist">
       <button type="button" class="tab active" data-thread="main">Chat chung</button>
       <button type="button" class="tab" data-thread="work">Luồng làm việc <span id="workBadge" class="badge" hidden></span></button>
+      <button type="button" class="tab" data-thread="journal">Sổ tay <span id="journalBadge" class="badge" hidden></span></button>
     </div>
-    <ul id="taskList" class="tasks" hidden></ul>
     <div id="messages" class="messages"></div>
+    <div id="requestBar" class="requests" hidden aria-live="polite"></div>
     <div id="typing" class="typing"></div>
     <form id="sayForm" class="say">
-      <textarea id="sayInput" rows="1" placeholder="Đưa ra ý tưởng, @TênAgent để gọi riêng, /rules xem lệnh"></textarea>
+      <div id="mentionBox" class="mention-box" role="listbox" hidden></div>
+      <textarea id="sayInput" rows="1" placeholder="Đưa ra ý tưởng, gõ @ để tag agent, /rules xem lệnh"></textarea>
       <button aria-label="Gửi">Gửi</button>
     </form>
   </main>
