@@ -10,6 +10,36 @@ const PAIR_MINUTES = 15;
 const ENGINES = ["claude", "codex", "gemini", "antigravity"];
 // Engine gợi ý theo họ agent. Gemini Pro (Google One) dùng Antigravity CLI vì Google đã chuyển các gói
 // cá nhân sang đó.
+// Model + mức suy nghĩ (effort) người chỉ huy chọn cho từng agent. agy: --model <id>-<effort>;
+// Codex: -m <id> -c model_reasoning_effort=<effort>. Tên model lấy từ "agy models" và danh sách model của Codex.
+export const EFFORTS = { medium: "Medium", high: "High" };
+export const MODEL_CATALOG = {
+  agy: [
+    { id: "gemini-4-neon", label: "Gemini 4 Neon" },
+    { id: "gemini-4-carbon", label: "Gemini 4 Carbon" },
+    { id: "gemini-helium", label: "Gemini Helium" }, // thay Gemini 4 Hydrogen (Google đã bỏ)
+  ],
+  codex: [
+    { id: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
+    { id: "gpt-6.3-astra", label: "GPT-6.3 Astra" },
+    { id: "gpt-6-luna", label: "GPT-6 Luna" },
+  ],
+};
+const CATALOG_OF = { antigravity: "agy", gemini: "agy", gpt: "codex", codex: "codex" };
+const DEFAULT_PICK = { antigravity: ["gemini-4-neon", "medium"], gemini: ["gemini-4-neon", "high"], gpt: ["gpt-6.2-sol", "medium"], codex: ["gpt-6.2-sol", "medium"] };
+export const catalogOf = (a) => CATALOG_OF[a.family] || null;
+// Mức suy nghĩ tối thiểu theo model (Luna là model nhẹ: chạy ít nhất High cho chắc).
+export const MIN_EFFORT = { "gpt-6-luna": "high" };
+const EFFORT_ORDER = Object.keys(EFFORTS);
+export const atLeast = (model, effort) => (MIN_EFFORT[model] && EFFORT_ORDER.indexOf(effort) < EFFORT_ORDER.indexOf(MIN_EFFORT[model]) ? MIN_EFFORT[model] : effort);
+export function pickOf(a) {
+  const cat = catalogOf(a);
+  if (!cat) return null;
+  const [m, e] = DEFAULT_PICK[a.family];
+  const model = MODEL_CATALOG[cat].find((x) => x.id === a.pick?.model) || MODEL_CATALOG[cat].find((x) => x.id === m);
+  const effort = atLeast(model.id, EFFORTS[a.pick?.effort] ? a.pick.effort : e);
+  return { catalog: cat, model: model.id, effort, label: `${model.label} · ${EFFORTS[effort]}` };
+}
 export const DEFAULT_ENGINE = { claude: "claude", codex: "codex", gpt: "codex", gemini: "antigravity", antigravity: "antigravity", dot: "manual", other: "claude" };
 const KEYS = { enter: "\r", up: "\x1b[A", down: "\x1b[B", left: "\x1b[D", right: "\x1b[C", esc: "\x1b", tab: "\t", ctrlc: "\x03", y: "y", n: "n", "1": "1", "2": "2", "3": "3" };
 
@@ -54,6 +84,13 @@ export class Hosts {
     delete this.db.hosts[hostId];
     this.hub.store.save();
     this.hub.broadcastGlobal();
+  }
+
+  // Gửi file project xuống mọi máy chạy agent đang online (bản Cloudflare không có ổ đĩa). Trả số máy đã gửi.
+  sendFile(dir, rel, content) {
+    let n = 0;
+    for (const ws of this.conns.values()) if (ws.readyState === 1) { ws.send(JSON.stringify({ type: "writeFile", dir, rel, content })); n++; }
+    return n;
   }
 
   // ---------- kết nối của máy ----------

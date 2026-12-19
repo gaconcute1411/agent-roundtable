@@ -19,6 +19,13 @@ export class Store {
     this.timer = setTimeout(() => this.flush(), 300);
   }
 
+  // Lưu tin cũ khi nén sổ tay: data/archive/<room>.jsonl
+  archive(roomId, lines) {
+    const dir = path.join(path.dirname(this.file), "archive");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, `${roomId}.jsonl`), lines.join("\n") + "\n");
+  }
+
   flush() {
     clearTimeout(this.timer);
     const tmp = this.file + ".tmp";

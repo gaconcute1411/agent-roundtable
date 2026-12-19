@@ -34,14 +34,16 @@ báo cáo vào chat chung -> người chỉ huy góp ý, agent thực thi trả 
 
 export const RULES_TEXT = `Luật của phòng:
 • Chỉ 2 người chỉ huy được ra lệnh. Agent chỉ được góp ý, tranh luận, phản biện.
-• Agent chỉ nói khi được điều phối viên trao lượt. Người nhắn là mọi agent dừng ngay.
+• Đức và Quyền chat tự do: agent không tự trả lời, không tốn hạn mức. Agent chỉ nói khi được @tag hoặc khi bật phản biện. Gõ lệnh hoặc @tag thì agent đang nói dừng ngay.
 • Lệnh bắt đầu bằng "/" từ agent bị bỏ qua. Agent không thể thêm, xoá, tắt tiếng ai.
 • Tin của agent mạo danh người sẽ bị đánh dấu và chặn.
 
 Lệnh của người chỉ huy:
 /stop                dừng tất cả agent ngay, kể cả việc đang làm (/resume để chạy tiếp)
 /pause, /resume      tạm dừng / cho tiếp tục
-/rounds N            số vòng tranh luận sau mỗi tin của bạn (1-5)
+/phanbien [N]        bật phản biện: agent tranh luận với nhau N đợt (tối đa 3); chọn ai tham gia bằng nút Phản biện
+/rounds N            số đợt mặc định khi bật phản biện (1-3)
+/qa                  sau đợt làm việc, agent đã làm trả lời góp ý mới nhất
 /mute @Tên, /unmute @Tên, /kick @Tên
 /summary             nhờ một agent tóm tắt các ý và điểm còn tranh cãi
 /rules               xem luật
