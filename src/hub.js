@@ -7,8 +7,8 @@ import { claudeRespond, describeClaudeError } from "./agents/claude.js";
 import { demoRespond } from "./agents/demo.js";
 import { hashPassword, verifyPassword } from "./store.js";
 import { sameToken } from "./mcp.js";
-import { projectDirFor, writeProjectFile } from "./files.js";
-import { Hosts, DEFAULT_ENGINE, MODEL_CATALOG, EFFORTS, catalogOf, pickOf, atLeast } from "./hosts.js";
+import { projectDirFor, projectDirName, writeProjectFile } from "./files.js";
+import { Hosts, DEFAULT_ENGINE, MODEL_CATALOG, EFFORTS, ALLOWED_ENGINES, catalogOf, pickOf, atLeast } from "./hosts.js";
 import { COMPACT_TOKENS, KEEP_RATIO, COMPACT_INSTRUCTION, messageTokens, roomTokens, pickOld, chunk, renderPlain, digest, journalContext, trimJournal } from "./journal.js";
 import {
   DEBATE_ROUNDS_NEEDED, QUOTA_WARN, MAX_REVISIONS, MAX_TASKS, PHASES, ROLES, INSTRUCTIONS,
@@ -35,6 +35,7 @@ const SHARED = "shared";
 const TERMINAL = new Set(["done", "failed", "cancelled"]);
 const QA_FAMILIES = new Set(["gpt", "codex", "gemini"]);
 const MENTION_INSTRUCTION = `Người chỉ huy vừa tag (@) bạn. TRƯỚC KHI TRẢ LỜI, đọc kỹ bối cảnh ở trên theo thứ tự: sổ tay nhật ký và bộ nhớ project (nếu có), bảng nhiệm vụ, luồng làm việc gần đây, rồi chat chung. Hiểu project đang ở đâu, ai đã nói/làm gì, rồi mới trả lời trực tiếp tin nhắn mới nhất của người chỉ huy. Nếu bối cảnh thiếu thông tin để trả lời chắc chắn, nói rõ còn thiếu gì thay vì đoán.`;
+const LEADER_RELAY_NOTE = `\n\nBạn là trưởng nhóm: nếu người chỉ huy nhờ bạn gọi/giao cho các agent khác (VD điểm danh, hỏi ý từng người), hãy tag @Tên từng agent trong câu trả lời. App sẽ trao lượt cho đúng các agent bạn tag để họ trả lời ngay (chỉ một bước, họ không gọi tiếp được). Việc thực thi lớn vẫn giao bằng [TASK] khi người chỉ huy gọi /assign.`;
 const STATUS_VI = { pending: "chờ làm", running: "đang làm", check: "Antigravity kiểm tra", review: "chờ duyệt", done: "đã duyệt", failed: "chưa đạt", cancelled: "đã huỷ" };
 
 const newId = (n = 8) => crypto.randomBytes(n).toString("hex");
@@ -371,19 +372,27 @@ export class Hub {
   // nhắn Dot "kiểm tra Agent Roundtable"). Chỉ cho agent có tên trong DOT_WAKE_AGENTS. Gộp các lần gõ gần nhau
   // (DOT_WAKE_GAP_MS, mặc định 3 phút): trong khoảng đó chỉ gõ thêm đúng một lần ở cuối khoảng. Chờ thêm
   // DOT_WAKE_SETTLE_MS (mặc định 5 giây) để các việc giao cùng lúc chỉ gõ một lần.
+  canWakeDot(agent) {
+    const names = String(process.env.DOT_WAKE_AGENTS || "").split(",").map((s) => s.trim());
+    return this.hosts.canWake(agent) || (!!(process.env[`DOT_WAKE_CMD_${agent.name}`] || process.env.DOT_WAKE_CMD) && names.includes(agent.name));
+  }
+
   wakeDot(agent) {
     const cmd = process.env[`DOT_WAKE_CMD_${agent.name}`] || process.env.DOT_WAKE_CMD; // mỗi Dot một trang/tài khoản riêng
     const names = String(process.env.DOT_WAKE_AGENTS || "").split(",").map((s) => s.trim()).filter(Boolean);
-    if (!cmd || !names.includes(agent.name)) return;
+    // Máy chạy agent của chủ Dot đã đặt lệnh gõ cửa (--dot-wake): nhờ máy đó gõ, kể cả khi server ở Cloudflare.
+    if (!this.hosts.canWake(agent) && (!cmd || !names.includes(agent.name))) return false;
     const gap = Number(process.env.DOT_WAKE_GAP_MS) || 180_000;
     const w = (this.wakes ||= new Map()).get(agent.id) || { last: 0, timer: null };
     this.wakes.set(agent.id, w);
-    if (w.timer) return; // đã hẹn gõ ở cuối khoảng
+    if (w.timer) return true; // đã hẹn gõ ở cuối khoảng
     const settle = Number(process.env.DOT_WAKE_SETTLE_MS) || 5000;
     const wait = Math.max(settle, w.last + gap - Date.now());
     const run = () => {
       w.timer = null;
       w.last = Date.now();
+      if (this.hosts.wake(agent)) return console.log(new Date().toISOString(), "nhờ máy chạy agent gõ cửa", agent.name);
+      if (!cmd || !names.includes(agent.name)) return;
       try {
         const p = spawn(cmd.replaceAll("{agent}", agent.name), { shell: true, detached: true, stdio: "ignore", windowsHide: true });
         p.on("error", (e) => console.error("gõ cửa Dot", e.message));
@@ -394,6 +403,7 @@ export class Hub {
       }
     };
     w.timer = setTimeout(run, wait);
+    return true;
   }
 
   // Nhiệm vụ đang chờ Dot làm (qua MCP).
@@ -449,6 +459,20 @@ export class Hub {
   }
 
   // ---------- project (bên trong vẫn gọi là room) ----------
+  // Đổi tên project. Thư mục file project trên máy giữ tên cũ (ghi vào room.dirName) để không tách đôi file.
+  renameRoom(user, roomId, name) {
+    const room = this.room(roomId);
+    const next = cleanLine(name, 60);
+    if (!next) throw new Error("Tên project không được để trống.");
+    if (next === room.name) return;
+    room.dirName ??= projectDirName(room);
+    const old = room.name;
+    room.name = next;
+    this.system(room, `${user.displayName} đổi tên project "${old}" thành "${next}".`);
+    this.store.save();
+    this.broadcastGlobal();
+  }
+
   createRoom(user, name, agentIds = []) {
     const room = {
       id: newId(5), name: cleanLine(name, 60) || "Project mới", createdBy: user?.username || null,
@@ -618,14 +642,17 @@ export class Hub {
     for (const n of names) {
       const a = this.findAgentInRoom(room, n);
       const anywhere = !a && Object.values(this.db.agents).find((x) => x.name.toLowerCase() === n.toLowerCase());
-      if (a && !this.usable(room, a, user.username)) { if (!via) askOwners.add(a.owner); } // agent của người kia: gửi lời nhờ cho chủ (lời nhờ đã duyệt thì bỏ qua, không nhờ ngược)
-      else if (a && this.isOnline(a)) mentioned.push(a);
+      // Tag để hỏi/bàn/phản biện: agent của ai cũng trả lời luôn. Chỉ "chạy hộ" (gọi trưởng nhóm của người kia
+      // phân việc/đánh giá, giao nhiệm vụ) mới cần chủ đồng ý.
+      if (a && this.isOnline(a)) mentioned.push(a);
       else if (a?.mcpToken) {
         // Dot chạy trong ChatGPT: cất tin vào hộp thư, Dot đọc qua MCP rồi tự trả lời vào chat.
         (a.inbox ||= []).push({ roomId: room.id, roomName: room.name, from: user.displayName, text, ts: Date.now() });
         a.inbox.splice(0, Math.max(0, a.inbox.length - 20));
-        this.wakeDot(a);
-        this.system(room, `Đã chuyển tin cho ${a.name} (chạy trong ChatGPT). Nhắn ${a.name} trong ChatGPT: "kiểm tra Agent Roundtable", làm xong ${a.name} sẽ trả lời vào đây.`);
+        const woke = this.wakeDot(a);
+        this.system(room, woke
+          ? `Đã chuyển tin cho ${a.name} và tự gõ cửa ${a.name} trong ChatGPT. Khoảng 1-2 phút ${a.name} sẽ trả lời vào đây.`
+          : `Đã chuyển tin cho ${a.name} (chạy trong ChatGPT). Nhắn ${a.name} trong ChatGPT: "kiểm tra Agent Roundtable", làm xong ${a.name} sẽ trả lời vào đây.`);
         this.store.save();
         this.broadcastGlobal();
       } else if (a) this.system(room, `${a.name} chưa kết nối nên chưa trả lời được. Đăng nhập agent này ở mục "Tất cả agent".`);
@@ -793,9 +820,13 @@ export class Hub {
 
     const direct = mentioned.filter((a) => this.isOnline(a));
     if (direct.length) {
+      const spoke = new Set(direct.map((a) => a.id));
       for (const agent of direct) {
         if (signal.aborted || room.settings.paused) return;
-        await this.turn(room, agent, signal, MENTION_INSTRUCTION, 1, "mention");
+        const posted = await this.turn(room, agent, signal, this.canRelay(agent) ? MENTION_INSTRUCTION + LEADER_RELAY_NOTE : MENTION_INSTRUCTION, 1, "mention");
+        // Người chỉ huy nhờ trưởng nhóm gọi các agent: trưởng nhóm tag ai thì người đó được trao lượt.
+        // Chỉ một bước (agent được chuyển lời không chuyển tiếp nữa), nên agent không tự gọi nhau vòng vòng.
+        if (posted && this.canRelay(agent)) await this.relayFromLeader(room, agent, actor, spoke, signal);
       }
       return;
     }
@@ -842,6 +873,36 @@ export class Hub {
     }
   }
 
+  // Chỉ Claude trưởng nhóm (Claude-PRO1, Claude-PRO2) được gọi agent khác; Antigravity (duyệt) thì không.
+  canRelay(agent) {
+    return agent?.role === "leader" && agent.family === "claude";
+  }
+
+  async relayFromLeader(room, leader, actor, spoke, signal) {
+    const msg = [...room.messages].reverse().find((m) => m.kind === "agent" && m.authorId === leader.id);
+    if (!msg) return;
+    const human = this.db.users[actor]?.displayName || "người chỉ huy";
+    const names = [...new Set([...msg.text.matchAll(/@([\p{L}\p{N}_\-.]+)/gu)].map((m) => m[1]))];
+    const instruction = `${leader.name} (trưởng nhóm) vừa chuyển yêu cầu của ${human} tới bạn. Đọc tin của ${human} và tin của ${leader.name} ở cuối chat, rồi làm đúng phần dành cho bạn và trả lời ngắn gọn.`;
+    const queue = [];
+    for (const n of names.slice(0, 20)) {
+      const a = this.findAgentInRoom(room, n);
+      if (!a || a.id === leader.id || spoke.has(a.id) || (room.muted || []).includes(a.id)) continue;
+      spoke.add(a.id);
+      if (this.isOnline(a)) queue.push(a);
+      else if (a.mcpToken) {
+        (a.inbox ||= []).push({ roomId: room.id, roomName: room.name, from: `${leader.name} (chuyển lời ${human})`, text: msg.text, ts: Date.now() });
+        a.inbox.splice(0, Math.max(0, a.inbox.length - 20));
+        this.wakeDot(a);
+      }
+    }
+    this.store.save();
+    for (const a of queue) {
+      if (signal.aborted || room.settings.paused) return;
+      await this.turn(room, a, signal, instruction, 1, "mention");
+    }
+  }
+
   // Một lượt nói ở chat chung: hỏi agent rồi đăng câu trả lời.
   async turn(room, agent, signal, instruction, round, mode = "chat") {
     this.broadcastRoom(room.id, { type: "typing", roomId: room.id, agentId: agent.id, name: agent.name });
@@ -864,8 +925,8 @@ export class Hub {
   postAgent(room, agent, raw, thread = "main", max = 6000) {
     let text = clean(raw, max).replace(new RegExp(`^\\s*\\[?${escapeRe(agent.name)}\\]?\\s*[:：]\\s*`, "i"), "");
     if (!text || /^\[?PASS\]?\.?$/i.test(text)) return false;
-    // Mở đầu bằng tên người/agent khác, hoặc có dòng nào mở đầu bằng tên người chỉ huy = viết thay lời họ.
-    // (Báo cáo của trưởng nhóm được phép có dòng "Gemini-PRO1: ..." ở giữa tin.)
+    // Mở đầu tin bằng "Tên người/agent khác:" hoặc chèn nhãn [NGƯỜI CHỈ HUY] giả = viết thay lời họ.
+    // Dòng "Duc: ..." ở GIỮA tin (tóm tắt, phản biện trích ý từng người, báo cáo) là hợp lệ: tin vẫn hiện dưới tên agent.
     const humans = Object.values(this.db.users).map((u) => u.displayName);
     const others = [...humans, ...this.roomAgents(room).filter((a) => a.id !== agent.id).map((a) => a.name)];
     // So không dấu, không phân biệt hoa thường: "Đức:" vẫn bị chặn dù tên hiển thị là "Duc".
@@ -873,7 +934,7 @@ export class Hub {
       const f = foldName(line.replace(/^\s*\[?/, "")), k = foldName(n);
       return f.startsWith(k) && /^\]?[:：]/.test(f.slice(k.length));
     });
-    const impersonates = others.some((n) => starts(n, "i")) || humans.some((n) => starts(n, "im")) || text.includes(`[${HUMAN_TAG}`);
+    const impersonates = others.some((n) => starts(n, "i")) || text.includes(`[${HUMAN_TAG}`);
     if (impersonates) {
       this.system(room, `Đã chặn một tin của ${agent.name} vì có dấu hiệu viết thay lời người khác.`, thread);
       return false;
@@ -1210,28 +1271,38 @@ export class Hub {
   }
 
   dispatch(room, t) {
+    const agent = this.workerFor(room, t);
+    if (!agent) return;
+    if (this.busy.has(agent.id)) return; // agent đang làm việc khác, đợi
+    this.runTask(room, t, agent);
+  }
+
+  // Ai làm nhiệm vụ (kể cả lần sửa): đúng con đã làm; con đó tắt công tắc, mất kết nối, hết hạn mức hoặc
+  // ngừng cho mượn thì chuyển sang con khác (con tắt công tắc: theo thứ tự công nhân). Không có ai thì null.
+  workerFor(room, t) {
     let agent = this.db.agents[t.agentId];
     if (!room.agentIds.includes(t.agentId)) agent = null;
     const actor = this.actorOf(room, t);
-    if (!this.canWork(agent) || !this.usable(room, agent, actor)) {
+    const switchedOff = !!agent && (room.workersOff || []).includes(agent.id);
+    if (!this.canWork(agent) || !this.usable(room, agent, actor) || switchedOff) {
       // Chuyển sang tài khoản cùng họ còn hạn mức, chỉ trong số agent của người giao việc.
-      const alt = this.pickWorker(room, agent?.family || this.db.agents[t.originalAgentId]?.family, agent?.id, new Map(), actor);
-      if (alt && this.canWork(alt)) {
-        const why = !agent ? "không còn trong project" : !this.usable(room, agent, actor) ? "chủ tài khoản ngừng cho mượn" : !this.isOnline(agent) ? "chưa kết nối" : `đã dùng ${usagePct(agent)}% hạn mức`;
+      const fam = agent?.family || this.db.agents[t.originalAgentId]?.family;
+      const alt = (switchedOff && (this.pickByOrder(room, actor, new Map(), fam) || this.pickByOrder(room, actor, new Map(), "worker")))
+        || this.pickWorker(room, fam, agent?.id, new Map(), actor);
+      if (alt && this.canWork(alt) && alt.id !== agent?.id) {
+        const why = !agent ? "không còn trong project" : switchedOff ? "đã tắt công tắc ở hàng công nhân" : !this.usable(room, agent, actor) ? "chủ tài khoản ngừng cho mượn" : !this.isOnline(agent) ? "chưa kết nối" : `đã dùng ${usagePct(agent)}% hạn mức`;
         this.system(room, `Chuyển "${t.title}" từ ${agent?.name || "?"} sang ${alt.name} (${agent?.name || "agent cũ"} ${why}).`, "work");
         t.agentId = alt.id;
         t.blockedNote = false;
-        agent = alt;
-      } else {
-        if (!t.blockedNote) {
-          t.blockedNote = true;
-          this.system(room, `"${t.title}" đang chờ: chưa có agent ${agent?.family || ""} nào kết nối và còn dưới ${QUOTA_WARN}% hạn mức. Có thể đăng nhập thêm tài khoản, /usage để cập nhật hạn mức, hoặc /report để báo cáo phần đã xong.`, "work");
-        }
-        return;
+        return alt;
       }
+      if (!t.blockedNote) {
+        t.blockedNote = true;
+        this.system(room, `"${t.title}" đang chờ: chưa có agent ${agent?.family || ""} nào kết nối, còn bật và dưới ${QUOTA_WARN}% hạn mức. Có thể bật lại công tắc, đăng nhập thêm tài khoản, /usage để cập nhật hạn mức, hoặc /report để báo cáo phần đã xong.`, "work");
+      }
+      return null;
     }
-    if (this.busy.has(agent.id)) return; // agent đang làm việc khác, đợi
-    this.runTask(room, t, agent);
+    return agent;
   }
 
   async runTask(room, t, agent) {
@@ -1241,7 +1312,7 @@ export class Hub {
       t.viaMcp = true;
       setImmediate(() => this.wakeDot(agent));
       this.noteFile(room, t, `nhiem-vu/${t.id}.md`, `# ${t.title}\n\nNgười làm: ${agent.name} · chu kỳ ${t.cycle}${t.revisions ? ` · lần sửa ${t.revisions}` : ""}\n\n${INSTRUCTIONS.task(t)}\n`);
-      this.system(room, `→ ${agent.name} nhận "${t.title}"${t.revisions ? ` (lần sửa ${t.revisions})` : ""}. Nhắn ${agent.name} trong ChatGPT "kiểm tra Agent Roundtable" để Dot làm.`, "work");
+      this.system(room, `→ ${agent.name} nhận "${t.title}"${t.revisions ? ` (lần sửa ${t.revisions})` : ""}. ${this.canWakeDot(agent) ? `App tự gõ cửa ${agent.name} trong ChatGPT.` : `Nhắn ${agent.name} trong ChatGPT "kiểm tra Agent Roundtable" để Dot làm.`}`, "work");
       this.store.save();
       this.broadcastGlobal();
       return;
@@ -1644,7 +1715,7 @@ export class Hub {
         kind: a.kind, model: a.model, persona: a.persona, online: this.isOnline(a),
         role: a.role, roleName: ROLES[a.role], family: a.family, pick: pickOf(a), chatOnly: chatOnly(a), mcp: a.family === "dot" && this.canManage(user, a) ? { on: !!a.mcpToken, inbox: (a.inbox || []).length } : undefined, usage: usagePct(a), limit: a.limit, stats: a.stats,
         busy: this.busy.has(a.id), canManage: this.canManage(user, a), needsPassword: a.kind === "bridge" && !a.pass && !a.hostId,
-        email: this.canManage(user, a) ? a.email || "" : undefined, engine: a.engine || DEFAULT_ENGINE[a.family] || "claude",
+        email: this.canManage(user, a) ? a.email || "" : undefined, engine: a.engine || DEFAULT_ENGINE[a.family] || "claude", allowedEngines: ALLOWED_ENGINES[a.family] || null,
         hostId: a.hostId || null, hostName: this.db.hosts[a.hostId]?.name || null,
         username: this.canManage(user, a) && a.kind === "bridge" ? a.username : undefined,
       })),

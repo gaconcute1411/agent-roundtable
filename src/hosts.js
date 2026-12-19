@@ -8,6 +8,12 @@ import crypto from "node:crypto";
 const newId = (n = 8) => crypto.randomBytes(n).toString("hex");
 const PAIR_MINUTES = 15;
 const ENGINES = ["claude", "codex", "gemini", "antigravity"];
+// Mỗi loại agent chỉ chạy bằng CLI của đúng hãng: Gemini/Antigravity qua agy, GPT qua codex, Claude qua claude.
+// Không bao giờ thay bằng claude (sẽ tiêu hạn mức Claude mà mang tên model khác).
+export const ALLOWED_ENGINES = { claude: ["claude"], gpt: ["codex"], codex: ["codex"], gemini: ["gemini", "antigravity"], antigravity: ["antigravity", "gemini"] };
+export const engineOk = (agent, engine) => (ALLOWED_ENGINES[agent?.family] || ENGINES).includes(engine);
+const CLI_OF = { claude: "claude", codex: "codex", gemini: "agy", antigravity: "agy" };
+const needCli = (agent) => [...new Set((ALLOWED_ENGINES[agent?.family] || ENGINES).map((e) => CLI_OF[e]))].join(" hoặc ");
 // Engine gợi ý theo họ agent. Gemini Pro (Google One) dùng Antigravity CLI vì Google đã chuyển các gói
 // cá nhân sang đó.
 // Model + mức suy nghĩ (effort) người chỉ huy chọn cho từng agent. agy: --model <id>-<effort>;
@@ -93,6 +99,25 @@ export class Hosts {
     return n;
   }
 
+  // Gõ cửa Dot qua máy chạy agent của chủ Dot (máy đó mở ChatGPT nhắn Dot). Bản Cloudflare không tự chạy lệnh được.
+  wakeHost(agent) {
+    for (const [id, ws] of this.conns) {
+      const h = this.db.hosts[id];
+      if (h?.owner === agent.owner && ws.readyState === 1 && this.info.get(id)?.dotWake.includes(agent.name)) return ws;
+    }
+    return null;
+  }
+
+  canWake(agent) {
+    return !!this.wakeHost(agent);
+  }
+
+  wake(agent) {
+    const ws = this.wakeHost(agent);
+    if (ws) ws.send(JSON.stringify({ type: "dotWake", agent: agent.name }));
+    return !!ws;
+  }
+
   // ---------- kết nối của máy ----------
   attach(host, ws) {
     this.conns.get(host.id)?.close(4001, "replaced");
@@ -115,9 +140,24 @@ export class Hosts {
 
   onHostMessage(host, m, send) {
     if (m.type === "hello") {
-      this.info.set(host.id, { engines: (m.engines || []).filter((e) => ENGINES.includes(e)), platform: String(m.platform || "").slice(0, 20) });
-      // Khởi động lại bridge cho mọi agent đã đăng nhập trên máy này.
-      for (const a of Object.values(this.db.agents)) if (a.hostId === host.id) this.startAgent(a, send);
+      this.info.set(host.id, {
+        engines: (m.engines || []).filter((e) => ENGINES.includes(e)), platform: String(m.platform || "").slice(0, 20),
+        dotWake: (Array.isArray(m.dotWake) ? m.dotWake : []).map((n) => String(n).slice(0, 40)).slice(0, 10), // Dot mà máy này gõ cửa được
+      });
+      // Khởi động lại bridge cho mọi agent đã đăng nhập trên máy này, chỉ khi đúng CLI và máy có CLI đó.
+      const engines = this.info.get(host.id).engines;
+      for (const a of Object.values(this.db.agents)) {
+        if (a.hostId !== host.id) continue;
+        const engine = a.engine || DEFAULT_ENGINE[a.family];
+        if (engineOk(a, engine) && engines.includes(engine)) { this.startAgent(a, send); continue; }
+        // Sai loại (VD Gemini đặt chạy bằng claude) hoặc máy chưa cài: không chạy, dừng bridge cũ, báo vào chat.
+        send({ type: "agent.stop", agentId: a.id });
+        this.hub.agentConns.get(a.id)?.close(4002, "wrong engine");
+        const why = !engineOk(a, engine)
+          ? `đang đặt chạy bằng ${CLI_OF[engine] || engine} là sai loại; máy "${host.name}" ${(ALLOWED_ENGINES[a.family] || []).some((e) => engines.includes(e)) ? "có" : "chưa cài"} CLI ${needCli(a)}. Đăng nhập lại ${a.name} bằng đúng CLI`
+          : `máy "${host.name}" chưa cài CLI ${needCli(a)}`;
+        for (const room of this.hub.roomsOf(a)) this.hub.system(room, `${a.name}: ${why}.`);
+      }
       this.hub.broadcastGlobal();
       return;
     }
@@ -176,7 +216,9 @@ export class Hosts {
     const ws = this.conns.get(hostId);
     if (!ws) throw new Error(`Máy "${host.name}" đang tắt hoặc chưa chạy agent_host.py.`);
     const engines = this.info.get(hostId)?.engines || [];
-    if (!engines.includes(engine)) throw new Error(`Máy "${host.name}" chưa cài CLI cho "${engine}". Máy này có: ${engines.join(", ") || "(không có)"}.`);
+    const fit = (ALLOWED_ENGINES[agent.family] || ENGINES).filter((e) => engines.includes(e));
+    if (!engineOk(agent, engine)) throw new Error(`${agent.name} không chạy bằng ${CLI_OF[engine] || engine} (sẽ tiêu hạn mức sai tài khoản); cần CLI ${needCli(agent)}.${fit.length ? "" : ` Máy "${host.name}" chưa cài CLI đó.`}`);
+    if (!engines.includes(engine)) throw new Error(`Máy "${host.name}" chưa cài CLI ${CLI_OF[engine] || engine}. Máy này có: ${engines.map((e) => CLI_OF[e] || e).join(", ") || "(không có)"}.`);
     for (const s of this.logins.values()) if (s.agentId === agentId && !["ok", "failed", "cancelled"].includes(s.state)) this.cancelLogin(user, s.id);
     agent.email = String(email || "").trim().slice(0, 120);
     agent.engine = engine;

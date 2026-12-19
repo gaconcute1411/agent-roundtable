@@ -146,6 +146,7 @@ export function createApp({ hub, log = () => {} }) {
           case "mcpLink": send({ type: "mcpLink", agentId: m.agentId, token: hub.mcpLink(user, m.agentId, !!m.reset) }); break;
           case "setAgentModel": hub.setAgentModel(user, m.agentId, m.model, m.effort); break;
           case "debate": hub.startDebate(user, m.roomId, { agentIds: m.agentIds, rounds: m.rounds }); break;
+          case "renameRoom": hub.renameRoom(user, m.roomId, m.name); break;
           case "setWorkerOn": hub.setWorkerOn(user, m.roomId, m.agentId, !!m.on); break;
           case "setAgentEffort": hub.setAgentEffort(user, m.agentId, m.effort); break;
           case "setAgentLimit": hub.setAgentLimit(m.agentId, m.tokens, m.hours); break;

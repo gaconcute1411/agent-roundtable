@@ -11,6 +11,7 @@ export function setFileSink(fn) { sink = fn; }
 
 // Tên thư mục của project (không kèm thư mục gốc). Python: re.sub(r"[^\w\-]+", "-", name).strip("-")[:40] or "project"
 export function projectDirName(room) {
+  if (room?.dirName) return room.dirName; // đã đổi tên project: giữ thư mục cũ
   const name = String(room?.name || "project").replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "");
   return `${[...name].slice(0, 40).join("") || "project"}-${room?.id}`;
 }
