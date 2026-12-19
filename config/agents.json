@@ -3,12 +3,19 @@
   "agents": [
     { "name": "Claude-PRO1", "owner": "nhduc1411", "role": "leader", "family": "claude", "model": "Claude · Leader", "limitTokens": 300000, "limitHours": 5 },
     { "name": "Claude-PRO2", "owner": "nsquyen3003", "role": "leader", "family": "claude", "model": "Claude · Leader", "limitTokens": 300000, "limitHours": 5 },
-    { "name": "Antigravity", "owner": "shared", "role": "vice", "family": "antigravity", "model": "Antigravity · Vice Leader · dùng vừa phải", "limitTokens": 200000, "limitHours": 5 },
+    { "name": "Antigravity-PRO1", "owner": "nhduc1411", "role": "vice", "family": "antigravity", "model": "Antigravity · Vice Leader", "limitTokens": 200000, "limitHours": 5 },
+    { "name": "Antigravity-PRO2", "owner": "nsquyen3003", "role": "vice", "family": "antigravity", "model": "Antigravity · Vice Leader", "limitTokens": 200000, "limitHours": 5 },
     { "name": "Gemini-PRO1", "owner": "nhduc1411", "role": "worker", "family": "gemini", "model": "Gemini neon", "limitTokens": 300000, "limitHours": 5 },
     { "name": "Gemini-PRO2", "owner": "nsquyen3003", "role": "worker", "family": "gemini", "model": "Gemini neon", "limitTokens": 300000, "limitHours": 5 },
     { "name": "Gemini-PRO3", "owner": "nsquyen3003", "role": "worker", "family": "gemini", "model": "Gemini neon", "limitTokens": 300000, "limitHours": 5 },
-    { "name": "GPT-BSN", "owner": "shared", "role": "worker", "family": "gpt", "model": "ChatGPT gpt-6.2 sol", "limitTokens": 300000, "limitHours": 5 },
-    { "name": "Codex-BSN", "owner": "shared", "role": "worker", "family": "codex", "model": "Codex luna · high", "limitTokens": 300000, "limitHours": 5 },
-    { "name": "Dot", "owner": "shared", "role": "trial", "family": "dot", "model": "Dot (trong ChatGPT) · đang thử năng lực", "limitTokens": 0, "limitHours": 5 }
+    { "name": "Antigravity-Helium2", "owner": "nsquyen3003", "role": "worker", "family": "gemini", "model": "Antigravity · Gemini Helium · làm việc, chia được sub-agent", "pick": { "model": "gemini-helium", "effort": "high" }, "limitTokens": 300000, "limitHours": 5, "addIfMissing": true },
+    { "name": "GPT-BSN1", "owner": "nhduc1411", "role": "worker", "family": "gpt", "model": "ChatGPT Business · Codex", "limitTokens": 300000, "limitHours": 5 },
+    { "name": "GPT-BSN2", "owner": "nsquyen3003", "role": "worker", "family": "gpt", "model": "ChatGPT Business · Codex", "limitTokens": 300000, "limitHours": 5 },
+    { "name": "GPT-Luna1", "owner": "nsquyen3003", "role": "worker", "family": "gpt", "model": "GPT-6 Luna · việc đơn giản, chạy song song", "pick": { "model": "gpt-6-luna", "effort": "high" }, "limitTokens": 300000, "limitHours": 5, "addIfMissing": true },
+    { "name": "GPT-Luna2", "owner": "nsquyen3003", "role": "worker", "family": "gpt", "model": "GPT-6 Luna · việc đơn giản, chạy song song", "pick": { "model": "gpt-6-luna", "effort": "high" }, "limitTokens": 300000, "limitHours": 5, "addIfMissing": true },
+    { "name": "GPT-Luna3", "owner": "nsquyen3003", "role": "worker", "family": "gpt", "model": "GPT-6 Luna · việc đơn giản, chạy song song", "pick": { "model": "gpt-6-luna", "effort": "high" }, "limitTokens": 300000, "limitHours": 5, "addIfMissing": true },
+    { "name": "Dot1", "owner": "nhduc1411", "role": "trial", "family": "dot", "model": "Dot (trong ChatGPT) · đang thử năng lực", "limitTokens": 0, "limitHours": 5 },
+    { "name": "Dot2", "owner": "nsquyen3003", "role": "trial", "family": "dot", "model": "Dot (trong ChatGPT) · đang thử năng lực", "limitTokens": 0, "limitHours": 5 },
+    { "name": "Dot3", "owner": "nsquyen3003", "role": "trial", "family": "dot", "model": "Dot (ChatGPT Plus cá nhân của Quyền)", "limitTokens": 0, "limitHours": 5, "addIfMissing": true }
   ]
 }
