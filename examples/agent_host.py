@@ -438,6 +438,31 @@ class Host:
         except OSError as e:
             print(f"Không ghi được file project {rel}: {e}")
 
+    def wake_dot(self, name: str) -> None:
+        """Server (trên Cloudflare, không chạy được lệnh) nhờ máy này gõ cửa Dot: chạy lệnh đã đặt bằng --dot-wake,
+        thường là dot_waker.py mở ChatGPT nhắn Dot "kiểm tra Agent Roundtable". Chỉ chạy lệnh đã đặt sẵn trên máy."""
+        cmd = self.state.get("dotWake", {}).get(name)
+        if not cmd:
+            return
+        import subprocess
+        log = open(os.path.join(self.dir, "logs", "dot-wake.log"), "a", encoding="utf-8")
+        log.write(time.strftime("%Y-%m-%d %H:%M:%S") + f" gõ cửa {name}\n")
+        log.flush()
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            subprocess.Popen(cmd.replace("{agent}", name), shell=True, stdout=log, stderr=log, cwd=self.dir,
+                             env=self.env_for_tmp(), creationflags=flags)
+            print(f"Gõ cửa {name}.")
+        except OSError as e:
+            print(f"Không gõ cửa được {name}: {e}")
+
+    def env_for_tmp(self) -> dict:
+        env = dict(os.environ)
+        tmp = os.path.join(self.dir, "tmp")
+        os.makedirs(tmp, exist_ok=True)
+        env.update({"TEMP": tmp, "TMP": tmp, "TMPDIR": tmp, "PYTHONIOENCODING": "utf-8"})
+        return env
+
     def stop_bridge(self, agent_id: str) -> None:
         b = self.bridges.pop(agent_id, None)
         if b and b["proc"].returncode is None:
@@ -454,7 +479,8 @@ class Host:
                 async with bridge.ws_connect(ws_url, max_size=2**20) as ws:
                     self.ws = ws
                     engines = available_engines()
-                    await ws.send(json.dumps({"type": "hello", "engines": engines, "platform": platform.system()}))
+                    await ws.send(json.dumps({"type": "hello", "engines": engines, "platform": platform.system(),
+                                              "dotWake": sorted(self.state.get("dotWake", {}))}))
                     print(f'Máy "{self.state.get("hostName")}" đã kết nối. CLI có trên máy: {", ".join(engines) or "(chưa có)"}.')
                     async for raw in ws:
                         m = json.loads(raw)
@@ -477,6 +503,8 @@ class Host:
                             self.save()
                         elif t == "writeFile":
                             self.write_project_file(m.get("dir"), m.get("rel"), m.get("content"))
+                        elif t == "dotWake":
+                            self.wake_dot(str(m.get("agent") or ""))
             except websockets.ConnectionClosed as e:
                 code = e.rcvd.code if e.rcvd else None
                 if code == 4003:
@@ -497,6 +525,9 @@ def main() -> None:
     p.add_argument("--name", default=platform.node() or "Máy chạy agent", help="tên máy hiện trong app")
     p.add_argument("--dir", default=os.path.join(os.getcwd(), "agent-host"), help="thư mục lưu tài khoản, log, workspace (nên ở ổ D)")
     p.add_argument("--engines-file", help="file JSON để sửa lệnh đăng nhập / chạy của từng CLI")
+    p.add_argument("--dot-wake", action="append", default=[], metavar="TÊN=LỆNH",
+                   help='lệnh gõ cửa Dot trên máy này, VD Dot2="python dot_waker.py --profile D:\\AgentHost\\dot-chrome --agent {agent} --url <trang Dot>"; '
+                        "lưu vào host.json, chạy lại không cần nhắc; LỆNH rỗng (Dot2=) để bỏ")
     a = p.parse_args()
     if a.engines_file:
         load_engines_file(a.engines_file)
@@ -507,6 +538,14 @@ def main() -> None:
         host.pair(a.server.rstrip("/"), a.pair, a.name)
     elif a.server:
         host.state["server"] = a.server.rstrip("/")
+        host.save()
+    for item in a.dot_wake:
+        name, _, cmd = item.partition("=")
+        wakes = host.state.setdefault("dotWake", {})
+        if cmd.strip():
+            wakes[name.strip()] = cmd.strip()
+        else:
+            wakes.pop(name.strip(), None)
         host.save()
     if not host.state.get("token"):
         p.error("máy chưa được ghép: chạy với --server <link> --pair <mã ghép tạo trong app>")
