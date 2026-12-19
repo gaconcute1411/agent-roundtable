@@ -9,3 +9,6 @@ accounts/
 auth.json
 HANDOFF-LOCAL.md
 .env
+.superpowers/
+.wrangler/
+.dev.vars
