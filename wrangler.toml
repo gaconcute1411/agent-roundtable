@@ -12,6 +12,11 @@ directory = "public"
 binding = "ASSETS"
 run_worker_first = ["/api/*", "/ws", "/mcp/*", "/agent/*"]
 
+# Mã phiên bản đang chạy: Worker báo cho Durable Object, DO thấy mình chạy mã cũ hơn thì tự khởi động lại
+# (Cloudflare có lúc giữ DO bản cũ nhiều phút sau khi deploy vì còn kết nối WebSocket).
+[version_metadata]
+binding = "CF_VERSION"
+
 [[durable_objects.bindings]]
 name = "ROUNDTABLE"
 class_name = "Roundtable"
