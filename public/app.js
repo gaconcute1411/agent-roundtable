@@ -356,6 +356,16 @@ function render() {
     const li = el("li", r.id === roomId ? "active" : "");
     const askMe = (r.requests || []).filter((q) => q.to === S.me.username).length;
     li.append(el("span", "grow", r.name), ...(askMe ? [el("span", "tag ask", `${askMe} lời nhờ`)] : []), el("span", "tag", r.phaseName));
+    if (r.id === roomId) {
+      const rn = button("✎", "tiny rename-room", (e) => {
+        e.stopPropagation();
+        const name = prompt("Tên mới của project:", r.name);
+        if (name && name.trim() && name.trim() !== r.name) send({ type: "renameRoom", roomId: r.id, name: name.trim() });
+      });
+      rn.title = "Đổi tên project";
+      rn.setAttribute("aria-label", `Đổi tên project ${r.name}`);
+      li.append(rn);
+    }
     li.onclick = () => openRoom(r.id);
     return li;
   }));
@@ -502,7 +512,7 @@ function renderAllAgents(room) {
     top.append(el("span", "dot" + (a.online ? " on" : "")), el("span", "grow", a.name),
       el("span", "tag" + (a.role === "leader" || a.role === "vice" ? " lead" : ""), a.roleName), usageBar(a));
     const sub = el("div", "muted small-text",
-      `${a.ownerName}${a.model ? " · " + a.model : ""}${a.pick ? " · " + a.pick.label : ""} · ${a.kind === "bridge" ? (a.online ? `đã đăng nhập${a.email ? " · " + a.email : ""}${a.hostName ? " · máy " + a.hostName : ""}` : a.hostId ? `chờ máy "${a.hostName}" kết nối` : "chưa đăng nhập") : a.kind}` +
+      `${a.ownerName}${a.model ? " · " + a.model : ""}${a.pick ? " · " + a.pick.label : ""} · ${a.kind === "bridge" ? (a.online ? `đã đăng nhập${a.email ? " · " + a.email : ""}${a.hostName ? " · máy " + a.hostName : ""}` : a.hostId ? `chờ máy "${a.hostName}" kết nối` : "chưa đăng nhập") + (a.hostId || a.online ? ` · chạy bằng ${CLI_SHORT[a.engine] || a.engine}${a.allowedEngines && !a.allowedEngines.includes(a.engine) ? " (SAI loại, đăng nhập lại bằng " + [...new Set(a.allowedEngines.map((e) => CLI_SHORT[e]))].join("/") + ")" : ""}` : "") : a.kind}` +
       (a.stats.approved + a.stats.revised + a.stats.failed ? ` · ${a.stats.approved} đạt / ${a.stats.revised} sửa / ${a.stats.failed} không đạt` : ""));
     const acts = el("div", "row wrap");
     const canEmail = a.kind === "bridge" && a.canManage && a.family !== "dot";
@@ -607,7 +617,7 @@ function renderPhase(room, inRoom, byId) {
       box.checked = on;
       box.onchange = () => send({ type: "setShare", roomId: room.id, on: box.checked });
       lab.append(box, el("span", null, "Cho mượn agent của tôi"));
-      lab.title = "Tick thì người kia gọi thẳng agent của bạn trong project này. Không tick thì họ gửi lời nhờ, bạn đồng ý thì lệnh mới chạy dưới tên bạn.";
+      lab.title = "Người kia luôn tag được agent của bạn để hỏi và phản biện. Tick thì họ giao việc thẳng cho agent của bạn trong project này; không tick thì khi họ nhờ trưởng nhóm của bạn phân việc/đánh giá, bạn đồng ý lệnh mới chạy dưới tên bạn.";
       return lab;
     }
     const c = el("span", "person-chip share-chip" + (on ? " on" : ""));
@@ -652,12 +662,13 @@ function showMcpHelp(m) {
     el("div", "row wrap",
       button("copy link", "small", () => navigator.clipboard?.writeText(url).then(() => addLocal("Đã copy link MCP."))),
       button("đổi link", "small", () => { if (confirm("Đổi link? Link cũ trong ChatGPT sẽ hết dùng.")) send({ type: "mcpLink", agentId: m.agentId, reset: true }); })),
-    el("div", "muted small-text", `Trong ChatGPT: Cài đặt → Apps → Nâng cao → bật Developer mode → Tạo app, dán link trên, xác thực "Không". Sau đó nhắn ${a?.name || "Dot"}: "kiểm tra Agent Roundtable". Trong app này, tag @${a?.name || "Dot"} để nhờ việc; ${a?.name || "Dot"} làm xong sẽ tự trả lời vào chat.`),
+    el("div", "muted small-text", `Trong ChatGPT (đúng tài khoản có ${a?.name || "Dot"}): Plugins → Add → Add custom MCP server. Tên: Agent Roundtable Cloud, dán link trên vào ô Connection (Server URL), Authentication chọn "No authentication", tick "I understand and want to continue" → Create as a plugin → Connect. Nếu đã có plugin cũ trỏ link trycloudflare thì xoá plugin cũ. Sau đó mở ${a?.name || "Dot"} trong ChatGPT, nhắn: "Từ giờ dùng plugin Agent Roundtable Cloud, kiểm tra Agent Roundtable". Trong app này, tag @${a?.name || "Dot"} để nhờ việc; ${a?.name || "Dot"} làm xong sẽ tự trả lời vào chat.`),
   );
   box.scrollIntoView({ block: "nearest" });
 }
 
 // ---------- máy chạy agent ----------
+const CLI_SHORT = { claude: "claude", codex: "codex", gemini: "agy", antigravity: "agy" };
 const ENGINE_NAMES = { claude: "Claude Code (claude)", codex: "Codex (ChatGPT)", gemini: "Gemini (qua agy, model Gemini)", antigravity: "Antigravity CLI (agy, Gemini Pro)" };
 function renderHosts() {
   const hosts = S.hosts || [];
@@ -712,13 +723,14 @@ function renderLoginForm(fresh) {
   if (prevHost && hosts.some((h) => h.id === prevHost)) f.hostId.value = prevHost;
   else if (a.hostId && hosts.some((h) => h.id === a.hostId)) f.hostId.value = a.hostId;
   const host = hosts.find((h) => h.id === f.hostId.value);
-  const engines = host ? host.engines : [];
+  // Chỉ cho chọn CLI đúng hãng của agent (Gemini/Antigravity: agy, GPT: codex, Claude: claude), không bao giờ thay bằng claude.
+  const engines = host ? host.engines.filter((e) => !a.allowedEngines || a.allowedEngines.includes(e)) : [];
   f.engine.replaceChildren(...engines.map((e) => { const o = el("option", null, ENGINE_NAMES[e] || e); o.value = e; return o; }));
   // Đoán đúng loại AI theo agent (GPT/Codex → codex, Antigravity → agy, Gemini → gemini) để khỏi chọn tay.
   const guess = [a.engine, { gpt: "codex", codex: "codex", antigravity: "antigravity", gemini: "gemini", claude: "claude" }[a.family]].find((e) => engines.includes(e));
   f.engine.value = engines.includes(prevEngine) && !fresh ? prevEngine : guess || engines[0] || "";
   const noHost = !hosts.length ? "Bạn chưa có máy chạy agent nào đang bật. Bấm \"+ Ghép máy\" ở menu, chạy lệnh trên máy tính có cài CLI của AI, rồi quay lại đây."
-    : !engines.length ? "Máy này chưa cài CLI nào (claude, codex, gemini, agy)." : "";
+    : !engines.length ? (a.allowedEngines ? `Máy này chưa cài CLI cho ${a.name} (cần ${[...new Set(a.allowedEngines.map((e) => CLI_SHORT[e] || e))].join(" hoặc ")}). Cài CLI đó rồi chạy lại agent_host.py.` : "Máy này chưa cài CLI nào (claude, codex, agy).") : "";
   $("lsNoHost").hidden = !noHost;
   $("lsNoHost").textContent = noHost;
   f.querySelector("button").disabled = !!noHost;
