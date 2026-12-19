@@ -119,9 +119,8 @@ async def phase_live():
         check(await until(cnt(d.locator("#hostList li:has-text('May-thu')")), 20000), "Cloudflare: máy chạy agent ghép bằng mã và kết nối")
         # lời nhờ
         await d.locator("#sayInput").fill("@Claude-PRO2 nói giúp một câu"); await d.locator("#sayForm > button").last.tap()
-        check(await until(cnt(q.locator("#requestBar .request.to-me"))), "Cloudflare: Đức nhờ, Quyền thấy thẻ lời nhờ")
-        await q.locator("#requestBar button:has-text('Đồng ý')").click()
-        check(await until(cnt(d.locator(".msg.agent:has-text('(fake-leader)')")), 20000), "Cloudflare: Quyền đồng ý, Claude-PRO2 trả lời qua bridge")
+        check(await until(cnt(d.locator(".msg.agent:has-text('(fake-leader)')")), 20000), "Cloudflare: Đức tag agent của Quyền để hỏi, Claude-PRO2 trả lời qua bridge")
+        check(not await q.locator("#requestBar .request.to-me").count(), "Cloudflare: hỏi/bàn không tạo lời nhờ")
         # MCP của Dot
         s, res = mcp(token, "tools/list")
         names = [t["name"] for t in (res or {}).get("result", {}).get("tools", [])]
@@ -132,11 +131,16 @@ async def phase_live():
         check(s == 404, "Cloudflare: link MCP sai bị từ chối")
         # phân việc cho Dot → máy chạy agent ghi nhiem-vu/<id>.md
         await q.locator("#sayInput").fill("Ý tưởng: app ghi chú"); await q.locator("#sayInput").press("Enter")
+        # Chat thường không gọi agent: bật phản biện bằng lệnh (giống nút Phản biện) để các agent tranh luận 3 đợt.
+        await q.locator("#sayInput").fill("/phanbien 3"); await q.locator("#sayInput").press("Enter")
         check(await until(has(q.locator("#phaseText"), "3/3"), 30000), "Cloudflare: đủ 3 đợt phản biện")
         await q.locator("#sayInput").fill("/assign Claude-PRO2"); await q.locator("#sayInput").press("Enter")
-        s, res = mcp(token, "tools/call", {"name": "wait_for_work", "arguments": {}})
-        text = json.dumps(res, ensure_ascii=False)
-        tid = text.split("task_id: ")[1][:8] if "task_id: " in text else None
+        tid = None
+        for _ in range(10):  # trưởng nhóm (giả) cần vài giây để phân việc; wait_for_work trong test chỉ chờ 1,5 giây
+            s, res = mcp(token, "tools/call", {"name": "wait_for_work", "arguments": {}})
+            text = json.dumps(res, ensure_ascii=False)
+            tid = text.split("task_id: ")[1][:8] if "task_id: " in text else None
+            if tid: break
         check(tid, "Cloudflare: Dot nhận nhiệm vụ qua wait_for_work")
         found = []
         for _ in range(50):

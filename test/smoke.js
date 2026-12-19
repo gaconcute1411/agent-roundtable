@@ -180,6 +180,7 @@ const leader = await rawAgent("claude-pro1", async (m) => {
   if (m.mode === "review") return m.instruction.includes("Nghiên cứu đối thủ") && geminiReviewed++ === 0 ? "[SỬA] Thêm giá của từng đối thủ." : "[DUYỆT] Đạt.";
   if (m.mode === "report") return "Báo cáo chu kỳ: Gemini-PRO2: đã xong nghiên cứu.\nGPT-BSN1: đã xong mô tả.\nDot làm đạt bài thử.";
   if (m.mode === "evaluate") return "Đánh giá: ổn, chưa cần làm thêm.";
+  if (m.mode === "mention" && m.transcript.includes("điểm danh")) return "Theo yêu cầu của Duc: @GPT-BSN1 @Gemini-PRO2 @Dot1 mỗi bạn nhắn \"điểm danh\".";
   return "Ý của trưởng nhóm.";
 });
 const worker = (name, extra = {}) => async (m) => {
@@ -260,6 +261,18 @@ check(await waitFor(() => inP1((m) => m.text === "GPT-BSN1 trả lời góp ý."
 await sleep(300);
 check(leader.turns.length === leaderTurnsBefore && !dot.turns.some((t) => t.mode === "qa"), "trưởng nhóm và Dot không trả lời góp ý (để dành hạn mức)");
 
+{
+  // Người chỉ huy nhờ trưởng nhóm gọi mọi agent: trưởng nhóm tag ai thì người đó được trao lượt (chỉ một bước).
+  const n = (bot) => bot.turns.filter((t) => t.mode === "mention" && t.projectId === P1).length;
+  const before = { gpt: n(gpt), g2: n(g2), g1: n(g1) };
+  send(duc, { type: "say", roomId: P1, text: "@Claude-PRO1 giao cho tất cả AI nhắn chữ điểm danh" });
+  check(await waitFor(() => n(gpt) === before.gpt + 1 && n(g2) === before.g2 + 1, 10000), "người chỉ huy tag trưởng nhóm, trưởng nhóm tag các agent: các agent được trao lượt trả lời");
+  const relayTurn = gpt.turns.filter((t) => t.mode === "mention").at(-1);
+  check(relayTurn.instruction.includes("Claude-PRO1") && relayTurn.instruction.includes("Duc"), "lượt chuyển lời ghi rõ trưởng nhóm chuyển yêu cầu của người chỉ huy");
+  check(n(g1) === before.g1, "agent không được trưởng nhóm tag thì không bị gọi");
+  check(await waitFor(() => dot.turns.some((t) => t.mode === "mention" && t.instruction.includes("chuyển yêu cầu"))), "trưởng nhóm tag Dot: Dot cũng được trao lượt");
+  check(inP1((m) => m.kind === "agent" && m.authorName === "GPT-BSN1" && m.text.startsWith("Ý của GPT-BSN1")).length >= 1, "câu trả lời của agent được chuyển lời hiện trong chat chung");
+}
 send(duc, { type: "say", roomId: P1, text: "/evaluate Claude-PRO1" });
 check(await waitFor(() => inP1((m) => m.text.startsWith("Đánh giá: ổn")).length > 0), "gọi trưởng nhóm đánh giá và cải thiện");
 await sleep(200);
@@ -271,17 +284,9 @@ await waitFor(() => quyen.events.some((e) => e.type === "roomCreated"));
 const P2 = quyen.events.find((e) => e.type === "roomCreated").roomId;
 send(quyen, { type: "open", roomId: P2 });
 await sleep(200);
-send(quyen, { type: "say", roomId: P2, text: "@GPT-BSN1 chào trước" });
-const r2 = () => quyen.state.rooms.find((r) => r.id === P2);
-check(await waitFor(() => r2()?.requests?.length === 1 && quyen.msgs.some((m) => m.kind === "system" && m.text.includes("nhờ") && m.text.includes("@GPT-BSN1 chào trước"))), "tag agent của người chưa cho mượn: tạo lời nhờ gửi chủ agent");
-send(duc, { type: "answerRequest", roomId: P2, requestId: r2().requests[0].id, accept: false });
-await waitFor(() => !r2().requests.length);
-await sleep(200);
-check(!gpt.turns.some((t) => t.projectId === P2), "agent của người chưa cho mượn không bị gọi");
-send(duc, { type: "setShare", roomId: P2, on: true });
-await waitFor(() => quyen.state.rooms.find((r) => r.id === P2)?.share.nhduc1411);
 send(quyen, { type: "say", roomId: P2, text: "@GPT-BSN1 chào" });
-await waitFor(() => gpt.turns.some((t) => t.projectId === P2));
+const r2 = () => quyen.state.rooms.find((r) => r.id === P2);
+check(await waitFor(() => gpt.turns.some((t) => t.projectId === P2 && t.mode === "mention")) && !r2()?.requests?.length, "tag agent của người kia để hỏi/bàn: trả lời luôn, không cần lời nhờ (dù chưa cho mượn)");
 const p2turn = gpt.turns.find((t) => t.projectId === P2);
 check(p2turn && !(p2turn.system + p2turn.transcript).includes("Báo cáo chu kỳ") && !(p2turn.system + p2turn.transcript).includes("shop mèo"), "project khác không thấy bộ nhớ và chat của project này");
 check(gpt.turns.filter((t) => t.projectId === P1).every((t) => t.projectName === "App bán hàng"), "bridge nhận đúng project để chạy trong thư mục riêng");
@@ -371,28 +376,21 @@ send(duc, { type: "say", roomId: P9, text: "@GPT-BSN1 bạn thấy ý của Quy�
 check(await waitFor(() => gA.turns.some((t) => t.projectId === P9 && t.mode === "mention")), "Đức tag agent của mình trong project của Quyền được");
 check(gA.turns.find((t) => t.projectId === P9 && t.mode === "mention").transcript.includes("trang đặt lịch cắt tóc"), "agent của Đức đọc được bối cảnh chung (tin của Quyền và agent của Quyền)");
 const gBmentions = gB.turns.filter((t) => t.mode === "mention").length;
-send(duc, { type: "say", roomId: P9, text: "@GPT-BSN2 làm giúp mình" });
-check(await waitFor(() => r9().requests?.length === 1 && r9().requests[0].to === "nsquyen3003"), "Đức tag agent của Quyền: thành lời nhờ gửi Quyền");
-await sleep(300);
-check(gB.turns.filter((t) => t.mode === "mention").length === gBmentions, "chưa đồng ý thì agent của Quyền không chạy");
+send(duc, { type: "say", roomId: P9, text: "@GPT-BSN2 bạn thấy sao" });
+check(await waitFor(() => gB.turns.filter((t) => t.mode === "mention").length === gBmentions + 1) && !r9().requests?.length, "Đức tag agent của Quyền để hỏi/phản biện: trả lời luôn, không cần Quyền đồng ý");
+send(duc, { type: "say", roomId: P9, text: "/assign Claude-PRO2" });
+check(await waitFor(() => r9().requests?.length === 1 && r9().requests[0].text === "/assign Claude-PRO2" && r9().requests[0].to === "nsquyen3003"), "Đức gọi trưởng nhóm của Quyền phân việc (chạy hộ): thành lời nhờ chờ Quyền");
 const req9 = r9().requests[0].id;
 send(duc, { type: "answerRequest", roomId: P9, requestId: req9, accept: true });
 await sleep(200);
 check(duc.events.some((e) => e.type === "error" && e.text.includes("Chỉ")) && r9().requests.length === 1, "người nhờ không tự đồng ý được");
-send(quyen, { type: "answerRequest", roomId: P9, requestId: req9, accept: true });
-check(await waitFor(() => gB.turns.filter((t) => t.mode === "mention").length === gBmentions + 1), "Quyền đồng ý: lệnh chạy, agent của Quyền làm");
-check(duc.msgs.some((m) => m.kind === "human" && m.authorId === "nsquyen3003" && m.via && m.text === "@GPT-BSN2 làm giúp mình") && !r9().requests.length, "lệnh chạy dưới tên Quyền, ghi rõ nhờ bởi Đức");
-send(duc, { type: "say", roomId: P9, text: "/assign Claude-PRO2" });
-check(await waitFor(() => r9().requests?.length === 1 && r9().requests[0].text === "/assign Claude-PRO2"), "Đức gọi trưởng nhóm của Quyền: thành lời nhờ");
-send(quyen, { type: "answerRequest", roomId: P9, requestId: r9().requests[0].id, accept: false });
+send(quyen, { type: "answerRequest", roomId: P9, requestId: req9, accept: false });
 await waitFor(() => !r9().requests.length);
 check(r9().phase === "discussion", "Quyền từ chối: không phân việc");
 send(quyen, { type: "setLendGpt", on: true });
 check(await waitFor(() => duc.state.users.find((u) => u.username === "nsquyen3003")?.lendGpt === true), "Quyền bật cho mượn GPT (chỉ nhóm GPT)");
-send(duc, { type: "say", roomId: P9, text: "@GPT-BSN2 viết giúp mình 1 câu chào" });
-check(await waitFor(() => gB.turns.filter((t) => t.mode === "mention").length === gBmentions + 1), "Quyền cho mượn GPT: Đức tag GPT của Quyền giao việc được");
-send(duc, { type: "say", roomId: P9, text: "@Claude-PRO2 bạn làm giúp" });
-check(await waitFor(() => r9().requests?.length === 1 && r9().requests[0].text === "@Claude-PRO2 bạn làm giúp"), "cho mượn GPT không mở Claude/Antigravity/Dot của Quyền (vẫn phải nhờ)");
+send(duc, { type: "say", roomId: P9, text: "/evaluate Claude-PRO2" });
+check(await waitFor(() => r9().requests?.length === 1 && r9().requests[0].text === "/evaluate Claude-PRO2"), "cho mượn GPT không mở trưởng nhóm của Quyền (gọi đánh giá vẫn phải nhờ)");
 send(duc, { type: "answerRequest", roomId: P9, requestId: r9().requests[0].id, accept: false });
 check(await waitFor(() => !r9().requests.length && duc.msgs.some((m) => m.kind === "system" && m.text.includes("huỷ"))), "người nhờ huỷ được lời nhờ của mình");
 send(quyen, { type: "setLendGpt", on: false });
@@ -435,7 +433,9 @@ const hostDir = path.join(dataDir, "host");
 const enginesFile = path.join(dataDir, "engines.json");
 const fake = path.resolve("test/fake_cli.py");
 fs.writeFileSync(enginesFile, JSON.stringify({ claude: { exe: PY, login: [PY, fake, "login"], status: [PY, fake, "status"], bridge: ["--cmd", `${PY} ${fake} run`], env: { FAKE_HOME: "{home}" } } }));
-const host = spawn(PY, ["examples/agent_host.py", "--server", base, "--pair", pair.code, "--dir", hostDir, "--engines-file", enginesFile, "--name", "May-Duc"], { env: { ...process.env, PYTHONUNBUFFERED: "1", AGENT_HOST_NO_OPEN: "1" } });
+const hostWakeLog = path.join(dataDir, "host-wake.log");
+const hostWakeCmd = `${PY} -c "import sys; open(sys.argv[1], 'a').write(sys.argv[2] + '\\n')" "${hostWakeLog}" {agent}`;
+const host = spawn(PY, ["examples/agent_host.py", "--server", base, "--pair", pair.code, "--dir", hostDir, "--engines-file", enginesFile, "--name", "May-Duc", "--dot-wake", `Dot1=${hostWakeCmd}`], { env: { ...process.env, PYTHONUNBUFFERED: "1", AGENT_HOST_NO_OPEN: "1" } });
 let hostOut = "";
 host.stdout.on("data", (d) => { hostOut += d; });
 host.stderr.on("data", (d) => { hostOut += d; });
@@ -457,6 +457,17 @@ const hostId = duc.state.hosts.find((h) => h.name === "May-Duc").id;
   check(coreHub.hosts.sendFile("x", "y.md", "z") >= 1, "sendFile trả số máy đã gửi");
 }
 check(!quyen.state.hosts.find((h) => h.id === hostId).mine, "Quyền thấy máy của Đức nhưng không phải máy của mình");
+{
+  // Bản Cloudflare không chạy được lệnh: server nhờ máy chạy agent của chủ Dot gõ cửa Dot (mở ChatGPT nhắn Dot).
+  const dot1 = store.data.agents[ag("Dot1").id];
+  check(coreHub.hosts.canWake(dot1) && !coreHub.hosts.canWake(store.data.agents[ag("Dot2").id]), "máy của Đức báo gõ cửa được Dot1 (không phải Dot2 của Quyền)");
+  const saved = process.env.DOT_WAKE_AGENTS;
+  process.env.DOT_WAKE_AGENTS = ""; // như trên Cloudflare: không có lệnh gõ cửa ở server
+  coreHub.wakeDot(dot1);
+  check(await waitFor(() => fs.existsSync(hostWakeLog) && fs.readFileSync(hostWakeLog, "utf8").trim() === "Dot1", 6000), "tag Dot: máy chạy agent của chủ Dot tự gõ cửa Dot, không cần nhắn tay trong ChatGPT");
+  process.env.DOT_WAKE_AGENTS = saved;
+  await sleep(1600); // qua khoảng gộp gõ cửa để các kiểm tra Dot1 phía sau không bị dồn
+}
 
 send(quyen, { type: "createRoom", name: "Project đăng nhập" });
 await waitFor(() => quyen.events.filter((e) => e.type === "roomCreated").length >= 2);
@@ -469,6 +480,27 @@ send(duc, { type: "loginStart", agentId: ag("Claude-PRO2").id, hostId, engine: "
 await sleep(200);
 check(duc.events.some((e) => e.type === "error" && e.text.includes("người kia")), "không đăng nhập hộ tài khoản AI riêng của người kia");
 
+{
+  // Agent Gemini/GPT/Antigravity không được chạy bằng CLI claude (tiêu hạn mức Claude mà mang tên model khác).
+  const errs = () => duc.events.filter((e) => e.type === "error").map((e) => e.text);
+  const n0 = errs().length;
+  send(duc, { type: "loginStart", agentId: ag("Gemini-PRO1").id, hostId, engine: "claude" });
+  send(duc, { type: "loginStart", agentId: ag("GPT-BSN1").id, hostId, engine: "claude" });
+  await sleep(300);
+  const got = errs().slice(n0);
+  check(got.length === 2 && got.every((t) => t.includes("không chạy bằng") && t.includes("claude")), "không cho agent Gemini/GPT đăng nhập bằng CLI claude");
+  check(got.some((t) => t.includes("Gemini-PRO1") && t.includes("chưa cài")), "máy chưa cài CLI đúng loại: báo rõ máy thiếu CLI nào");
+  check(duc.state.agents.find((a) => a.name === "GPT-BSN1").engine !== "claude", "agent GPT không bị ghi nhận chạy bằng claude");
+  // Agent cũ đã lỡ đặt engine claude: máy nối lại thì không chạy bridge sai loại, báo vào chat.
+  const gem = store.data.agents[ag("Gemini-PRO1").id];
+  gem.engine = "claude"; gem.hostId = hostId;
+  if (!store.data.rooms[P3].agentIds.includes(gem.id)) store.data.rooms[P3].agentIds.push(gem.id);
+  const sent = [];
+  coreHub.hosts.onHostMessage(store.data.hosts[hostId], { type: "hello", engines: ["claude"] }, (m) => sent.push(m));
+  check(!sent.some((m) => m.type === "agent.start" && m.agentId === gem.id) && sent.some((m) => m.type === "agent.stop" && m.agentId === gem.id), "agent Gemini đang đặt chạy bằng claude: máy không chạy, dừng bridge sai");
+  check(store.data.rooms[P3].messages.some((m) => m.kind === "system" && m.text.includes("Gemini-PRO1") && m.text.includes("chưa cài CLI")), "báo vào chat: Gemini-PRO1 máy chưa cài CLI đúng loại");
+  gem.engine = undefined; gem.hostId = null;
+}
 const pro1 = ag("Claude-PRO1");
 send(duc, { type: "loginStart", agentId: pro1.id, hostId, engine: "claude", email: "duc@gmail.com", inviteTo: P3 });
 const loginEv = () => duc.events.filter((e) => e.type === "login" && e.session.agentId === pro1.id).map((e) => e.session);
@@ -611,7 +643,7 @@ send(duc, { type: "invite", roomId: P5, agentId: ag("Dot1").id });
 await waitFor(() => duc.state.rooms.find((r) => r.id === P5).agentIds.includes(ag("Dot1").id));
 check((await call("check_inbox")).content[0].text.includes("Không có tin"), "hộp thư trống lúc đầu");
 send(duc, { type: "say", roomId: P5, text: "@Dot1 tóm tắt giúp project này trong 1 câu" });
-check(await waitFor(() => duc.msgs.some((m) => m.kind === "system" && m.text.includes("Đã chuyển tin cho Dot1"))), "tag Dot: app báo đã chuyển tin sang ChatGPT");
+check(await waitFor(() => duc.msgs.some((m) => m.kind === "system" && m.text.includes("Đã chuyển tin cho Dot1") && m.text.includes("tự gõ cửa"))), "tag Dot: app báo đã chuyển tin sang ChatGPT và tự gõ cửa (không bảo nhắn tay)");
 check(await waitFor(() => fs.existsSync(wakeLog) && fs.readFileSync(wakeLog, "utf8").includes("Dot1")), "tag Dot: server tự gõ cửa Dot");
 fs.rmSync(wakeLog);
 await sleep(1600);
