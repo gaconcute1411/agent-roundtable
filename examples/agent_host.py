@@ -43,6 +43,7 @@ URL_RE = re.compile(r"https://[^\s\"'<>()\[\]]+")
 
 def home_env(home: str) -> dict:
     # CLI của Google (Gemini, Antigravity) lưu đăng nhập trong thư mục người dùng: đổi thư mục đó cho từng tài khoản.
+    # Lưu ý: agy trên Windows lưu đăng nhập trong Credential Manager, nên mọi tài khoản agy trên một máy là một.
     return {"HOME": home, "USERPROFILE": home, "GEMINI_CLI_HOME": home}
 
 
@@ -57,16 +58,25 @@ def codex_prepare(home: str) -> None:
 
 # Lệnh đăng nhập và môi trường cho từng loại AI. Sửa bằng --engines-file nếu bản CLI của bạn khác.
 ENGINES = {
-    "claude": {"exe": "claude", "login": ["claude", "auth", "login"], "env": lambda h: {"CLAUDE_CONFIG_DIR": h}},
-    "codex": {"exe": "codex", "login": ["codex", "login", "--device-auth"], "env": lambda h: {"CODEX_HOME": h}, "prepare": codex_prepare},
-    "gemini": {"exe": "gemini", "login": ["gemini"], "env": home_env},
-    "antigravity": {"exe": "agy", "login": ["agy"], "env": home_env, "pty": True},
+    # "status": lệnh kiểm tra đã đăng nhập sẵn chưa (mã thoát 0 = rồi) để khỏi đăng nhập lại.
+    "claude": {"exe": "claude", "login": ["claude", "auth", "login"], "status": ["claude", "auth", "status"],
+               "env": lambda h: {"CLAUDE_CONFIG_DIR": h}},
+    # Đăng nhập bằng trình duyệt (cần ngồi ở máy). Muốn đăng nhập từ điện thoại bằng mã thiết bị thì đổi sang
+    # ["codex", "login", "--device-auth"] qua --engines-file (quản trị ChatGPT Business phải bật "device code login").
+    "codex": {"exe": "codex", "login": ["codex", "login"], "status": ["codex", "login", "status"],
+              "env": lambda h: {"CODEX_HOME": h}, "prepare": codex_prepare},
+    # Google đã ngừng Gemini CLI cho tài khoản cá nhân (Google AI Pro): Gemini chạy qua agy với model Gemini.
+    # agy lưu đăng nhập chung cho cả máy (Windows Credential Manager): một máy = một tài khoản Google.
+    "gemini": {"exe": "agy", "login": ["agy", "login", "--no-browser"], "status": ["agy", "login", "--status"],
+               "env": home_env, "pty": True},
+    "antigravity": {"exe": "agy", "login": ["agy", "login", "--no-browser"], "status": ["agy", "login", "--status"],
+                    "env": home_env, "pty": True},
 }
 
 
 def load_engines_file(path: str) -> None:
     """File JSON: {"claude": {"exe": "...", "login": [...], "bridge": [...], "pty": false, "env": {"TÊN": "{home}"}}}"""
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8-sig") as f:  # chịu được file lưu bằng Notepad/PowerShell (có BOM)
         custom = json.load(f)
     for name, cfg in custom.items():
         base = dict(ENGINES.get(name, {}))
@@ -77,7 +87,84 @@ def load_engines_file(path: str) -> None:
         ENGINES[name] = base
 
 
+def open_private(url: str) -> None:
+    if os.environ.get("AGENT_HOST_NO_OPEN"):  # dùng khi kiểm thử
+        print(f"(không mở trình duyệt) {url}")
+        return
+    """Mở link đăng nhập trong cửa sổ ẩn danh (Chrome, rồi Edge), để không dính tài khoản đang đăng nhập
+    sẵn trong trình duyệt thường. Không có thì mở bằng trình duyệt mặc định."""
+    candidates = []
+    if os.name == "nt":
+        for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), os.environ.get("LOCALAPPDATA", "")):
+            candidates += [(os.path.join(base, r"Google\Chrome\Application\chrome.exe"), "--incognito"),
+                           (os.path.join(base, r"Microsoft\Edge\Application\msedge.exe"), "--inprivate")]
+    else:
+        candidates += [(shutil.which(n) or "", "--incognito") for n in ("google-chrome", "chromium", "chromium-browser")]
+    for exe, flag in candidates:
+        if exe and os.path.isfile(exe):
+            import subprocess
+            subprocess.Popen([exe, flag, "--new-window", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+    webbrowser.open(url)
+
+
+def browser_catcher(tmp: str, sid: str) -> tuple[str, str]:
+    """Tạo chương trình giả làm 'trình duyệt' (biến BROWSER): CLI gọi nó với link đăng nhập, nó chỉ ghi link ra file.
+    Nhờ vậy máy biết đúng link (loại quay về localhost của máy) để mở trong cửa sổ ẩn danh."""
+    out = os.path.join(tmp, f"browser-{sid}.txt")
+    if os.name == "nt":
+        script = os.path.join(tmp, f"browser-{sid}.cmd")
+        with open(script, "w", encoding="ascii") as f:
+            f.write(f'@echo off\r\necho %*>> "{out}"\r\n')
+    else:
+        script = os.path.join(tmp, f"browser-{sid}.sh")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\necho "$@" >> "{out}"\n')
+        os.chmod(script, 0o755)
+    return script, out
+
+
+# Codex bản Microsoft Store tự cập nhật thì thư mục cài đổi theo số phiên bản (OpenAI.Codex_<bản>_x64__<mã>):
+# đường dẫn cũ trong engines.json chết, bridge GPT không chạy được. Trước mỗi lần chạy, đổi sang thư mục đang cài.
+STORE_DIR = re.compile(r"[A-Za-z]:\\Program Files\\WindowsApps\\(OpenAI\.Codex)_[^\\\"]+")
+_store_cache: dict = {}
+
+
+def store_install_dir(pkg: str):
+    if os.name != "nt":
+        return None
+    hit = _store_cache.get(pkg)
+    if hit and time.time() - hit[1] < 60:
+        return hit[0]
+    import subprocess
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                              f"(Get-AppxPackage -Name {pkg} | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation"],
+                             capture_output=True, text=True, timeout=30).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    _store_cache[pkg] = (out or None, time.time())
+    return out or None
+
+
+def heal_store_paths(lookup=store_install_dir) -> None:
+    def fix(v):
+        if isinstance(v, list):
+            return [fix(x) for x in v]
+        if not isinstance(v, str):
+            return v
+        def sub(m):
+            cur = lookup(m.group(1))
+            return cur if cur else m.group(0)
+        return STORE_DIR.sub(sub, v)
+    for cfg in ENGINES.values():
+        for key in ("exe", "login", "status", "bridge"):
+            if key in cfg:
+                cfg[key] = fix(cfg[key])
+
+
 def available_engines() -> list[str]:
+    heal_store_paths()
     return [n for n, e in ENGINES.items() if shutil.which(e["exe"]) or os.path.isfile(e["exe"])]
 
 
@@ -118,7 +205,7 @@ class Host:
     # ---------- ghép máy ----------
     def pair(self, server: str, code: str, name: str) -> None:
         req = urllib.request.Request(f"{server}/api/host/pair", data=json.dumps({"code": code, "name": name}).encode(),
-                                     headers={"content-type": "application/json"})
+                                     headers={"content-type": "application/json", "User-Agent": bridge.USER_AGENT})
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
                 data = json.loads(r.read())
@@ -129,6 +216,34 @@ class Host:
         print(f'Đã ghép máy "{data["hostName"]}" với tài khoản {data["owner"]}.')
 
     # ---------- đăng nhập bằng email ----------
+    async def begin_login(self, m: dict) -> None:
+        """Máy đã đăng nhập sẵn tài khoản này thì chạy thử luôn, khỏi mở trang đăng nhập."""
+        heal_store_paths()
+        sid, engine = m["sessionId"], m["engine"]
+        cfg = ENGINES.get(engine)
+        if cfg and cfg.get("status"):
+            home = self.account_home(m["username"])
+            if cfg.get("prepare"):
+                cfg["prepare"](home)
+            self.send({"type": "login.status", "sessionId": sid, "state": "verifying", "message": "Đang xem máy đã đăng nhập sẵn tài khoản này chưa..."})
+            try:
+                proc = await asyncio.create_subprocess_exec(cfg["exe"], *cfg["status"][1:], cwd=home, env=self.env_for(engine, home),
+                                                            stdin=asyncio.subprocess.DEVNULL,
+                                                            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+                out, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
+                logged_in = proc.returncode == 0
+            except (OSError, asyncio.TimeoutError):
+                logged_in, out = False, b""
+            if logged_in:
+                ok, test = await self.selftest(engine, home)
+                if ok:
+                    self.state.setdefault("agents", {})[m["agentId"]] = {"engine": engine, "username": m["username"]}
+                    self.save()
+                    who = out.decode(errors="replace").strip().splitlines()
+                    return self.send({"type": "login.status", "sessionId": sid, "state": "ok",
+                                      "message": f"Máy đã đăng nhập sẵn ({(who or [''])[0][:120]}). Chạy thử được: {test[-160:]}"})
+        self.start_login(m)
+
     def start_login(self, m: dict) -> None:
         sid, engine = m["sessionId"], m["engine"]
         self.cancel_login(sid)
@@ -139,13 +254,16 @@ class Host:
         if cfg.get("prepare"):
             cfg["prepare"](home)
         env = self.env_for(engine, home)
+        catcher, caught = browser_catcher(os.path.join(self.dir, "tmp"), sid)
+        env["BROWSER"] = catcher
         try:
             proc = bridge.spawn_pty(list(cfg["login"]), home, env, cols=100, rows=32)
         except Exception as e:
             return self.send({"type": "login.status", "sessionId": sid, "state": "failed",
                               "message": f"Không mở được terminal: {e}. Cài: pip install {'pywinpty' if os.name == 'nt' else 'ptyprocess'}"})
         s = {"proc": proc, "engine": engine, "home": home, "username": m["username"], "agentId": m["agentId"], "raw": "",
-             "screen": pyte.Screen(100, 32) if pyte else None, "dirty": True, "done": False, "lock": threading.Lock()}
+             "screen": pyte.Screen(100, 32) if pyte else None, "dirty": True, "done": False, "lock": threading.Lock(),
+             "caught": caught, "local_urls": [], "opened": False}
         if s["screen"] is not None:
             s["stream"] = pyte.Stream(s["screen"])
         self.logins[sid] = s
@@ -196,6 +314,19 @@ class Host:
                        "message": f"Lệnh đăng nhập đã thoát (mã {code}). Nếu đã đăng nhập xong, bấm Kiểm tra & kết nối."})
 
     def push_screen(self, sid: str, s: dict) -> None:
+        # Link CLI định mở trình duyệt (bắt qua BROWSER) đứng đầu: thường là loại quay về localhost của máy.
+        try:
+            with open(s["caught"], encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    u = line.strip().strip('"')
+                    if u.startswith("https://") and u not in s["local_urls"]:
+                        s["local_urls"].append(u)
+                        s["dirty"] = True
+        except OSError:
+            pass
+        if s["local_urls"] and not s["opened"]:
+            s["opened"] = True
+            open_private(s["local_urls"][-1])  # tự mở trong cửa sổ ẩn danh trên máy này
         with s["lock"]:
             if not s["dirty"]:
                 return
@@ -208,12 +339,13 @@ class Host:
                 screen = "\n".join(lines)
             else:
                 screen = clean[-4000:]
-        urls = []
+        others = []
         for u in URL_RE.findall(clean.replace("\n", " ")):
             u = u.rstrip(".,;:")
-            if u not in urls:
-                urls.append(u)
-        self.send({"type": "login.output", "sessionId": sid, "screen": screen, "urls": urls[-4:]})
+            if u not in others and u not in s["local_urls"]:
+                others.append(u)
+        urls = s["local_urls"][-2:] + others[-2:]
+        self.send({"type": "login.output", "sessionId": sid, "screen": screen, "urls": urls})
 
     def login_input(self, m: dict) -> None:
         s = self.logins.get(m["sessionId"])
@@ -267,6 +399,7 @@ class Host:
     async def start_bridge(self, m: dict) -> None:
         agent_id, engine = m["agentId"], m.get("engine") or self.state.get("agents", {}).get(m["agentId"], {}).get("engine")
         self.stop_bridge(agent_id)
+        heal_store_paths()
         if engine not in ENGINES:
             return self.send({"type": "agent.status", "agentId": agent_id, "ok": False, "message": f"chưa có CLI {engine} trên máy này"})
         home = self.account_home(m["username"])
@@ -288,6 +421,23 @@ class Host:
             print(f"Bridge của {b['name']} đã dừng (mã {code}). Xem logs/.")
             self.send({"type": "agent.status", "agentId": agent_id, "ok": False, "message": f"bridge dừng (mã {code}), xem thư mục logs trên máy"})
 
+    def write_project_file(self, dirname, rel, content):
+        """Server trên Cloudflare không có ổ đĩa: ghi hộ file project (nhiem-vu/, kiem-tra/) vào workspaces/<dir>/<rel>."""
+        root = os.path.realpath(os.path.join(self.dir, "workspaces"))
+        if not dirname or not rel or not isinstance(content, str):
+            return
+        target = os.path.realpath(os.path.join(root, str(dirname), str(rel)))
+        project = os.path.realpath(os.path.join(root, str(dirname)))
+        if os.path.dirname(project) != root or not target.startswith(project + os.sep):
+            print(f"Bỏ qua file project ngoài thư mục cho phép: {dirname}/{rel}")
+            return
+        try:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "w", encoding="utf-8") as f:
+                f.write(content)
+        except OSError as e:
+            print(f"Không ghi được file project {rel}: {e}")
+
     def stop_bridge(self, agent_id: str) -> None:
         b = self.bridges.pop(agent_id, None)
         if b and b["proc"].returncode is None:
@@ -301,7 +451,7 @@ class Host:
         ws_url = server.replace("https://", "wss://").replace("http://", "ws://") + f"/ws?hostToken={self.state['token']}"
         while True:
             try:
-                async with websockets.connect(ws_url, max_size=2**20) as ws:
+                async with bridge.ws_connect(ws_url, max_size=2**20) as ws:
                     self.ws = ws
                     engines = available_engines()
                     await ws.send(json.dumps({"type": "hello", "engines": engines, "platform": platform.system()}))
@@ -310,7 +460,7 @@ class Host:
                         m = json.loads(raw)
                         t = m.get("type")
                         if t == "login.start":
-                            self.start_login(m)
+                            asyncio.create_task(self.begin_login(m))
                         elif t == "login.input":
                             self.login_input(m)
                         elif t == "login.verify":
@@ -318,13 +468,15 @@ class Host:
                         elif t == "login.cancel":
                             self.cancel_login(m["sessionId"])
                         elif t == "login.open":
-                            webbrowser.open(m["url"])
+                            open_private(m["url"])
                         elif t == "agent.start":
                             await self.start_bridge(m)
                         elif t == "agent.stop":
                             self.stop_bridge(m["agentId"])
                             self.state.get("agents", {}).pop(m["agentId"], None)
                             self.save()
+                        elif t == "writeFile":
+                            self.write_project_file(m.get("dir"), m.get("rel"), m.get("content"))
             except websockets.ConnectionClosed as e:
                 code = e.rcvd.code if e.rcvd else None
                 if code == 4003:

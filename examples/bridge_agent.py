@@ -14,7 +14,7 @@ Chạy:     python examples/bridge_agent.py --server http://localhost:3000 --use
 Các engine có sẵn:
   --engine claude       Claude Code CLI đã đăng nhập (claude -p)
   --engine codex        Codex CLI đã đăng nhập (codex exec --skip-git-repo-check -)
-  --engine gemini       Gemini CLI đã đăng nhập (đọc prompt qua stdin, chế độ headless)
+  --engine gemini       model Gemini qua Antigravity CLI (agy) đã đăng nhập
   --engine antigravity  Antigravity CLI (agy -p "prompt"); xem ghi chú lỗi non-TTY trong README
   --engine manual       không gọi CLI: in prompt ra và lưu file, bạn dán vào app (VD Dot trong ChatGPT)
                         rồi dán câu trả lời lại, kết thúc bằng một dòng chỉ có chữ END
@@ -47,7 +47,7 @@ import websockets
 CLI_ENGINES = {
     "claude": ["claude", "-p"],
     "codex": ["codex", "exec", "--skip-git-repo-check", "-"],  # chạy được cả ngoài thư mục git
-    "gemini": ["gemini"],  # stdin là pipe nên Gemini CLI tự chạy headless
+    "gemini": ["agy", "--model", "gemini-4-neon-high", "-p", "{prompt}"],  # Gemini CLI đã ngừng cho tài khoản cá nhân
     "antigravity": ["agy", "-p", "{prompt}"],
 }
 ARG_LIMIT = 24000  # Windows giới hạn độ dài dòng lệnh; prompt dài hơn thì chuyển sang file
@@ -55,6 +55,9 @@ ARG_LIMIT = 24000  # Windows giới hạn độ dài dòng lệnh; prompt dài h
 FOOTER = {
     "task": "Trả lời bằng báo cáo kết quả nhiệm vụ.",
     "handoff": "Chỉ in ra bản bàn giao.",
+    "compact": "Chỉ in ra mục sổ tay nhật ký.",
+    "check": "Chỉ in ra kết luận kiểm tra: bắt đầu bằng [ĐẠT] hoặc [LỖI], kèm danh sách lỗi nếu có.",
+    "review": "Chỉ in ra kết luận duyệt: [DUYỆT], hoặc [BẢN CUỐI]...[/BẢN CUỐI] rồi [DUYỆT], hoặc [SỬA] kèm yêu cầu sửa.",
 }
 
 
@@ -208,11 +211,23 @@ async def think_api(system: str, transcript: str, instruction: str) -> str:
     return "\n".join(b.text for b in response.content if b.type == "text").strip()
 
 
+# Cloudflare (Browser Integrity Check, lỗi 1010) chặn User-Agent mặc định của Python ("Python-urllib/3.x"):
+# mọi yêu cầu HTTP và WebSocket tới app đều gửi User-Agent riêng này.
+USER_AGENT = "agent-roundtable-host/1.0"
+
+
+def ws_connect(url: str, **kw):
+    try:
+        return websockets.connect(url, user_agent_header=USER_AGENT, **kw)
+    except TypeError:  # websockets quá cũ: không có user_agent_header
+        return websockets.connect(url, extra_headers={"User-Agent": USER_AGENT}, **kw)
+
+
 def login(base: str, user: str, password: str) -> tuple[str, str]:
     req = urllib.request.Request(
         f"{base}/api/agent/login",
         data=json.dumps({"username": user, "password": password}).encode(),
-        headers={"content-type": "application/json"},
+        headers={"content-type": "application/json", "User-Agent": USER_AGENT},
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
@@ -225,6 +240,30 @@ def login(base: str, user: str, password: str) -> tuple[str, str]:
     except urllib.error.URLError as e:
         raise OSError(str(e))
     return data["token"], data["agentName"]
+
+
+def with_model(cmd: list[str], model: str, effort: str = "") -> list[str]:
+    """Đặt model + mức suy nghĩ người chỉ huy chọn trong app.
+    agy: --model <model>-<effort> (đứng trước -p). codex: exec -m <model> -c model_reasoning_effort=<effort>."""
+    cmd = list(cmd)
+    exe = re.split(r"[\\/]", cmd[0].strip('"'))[-1].lower()
+    if exe.startswith("agy"):
+        full = f"{model}-{effort}" if effort else model
+        if "--model" in cmd:
+            i = cmd.index("--model")
+            cmd[i + 1:i + 2] = [full]
+        else:
+            cmd[1:1] = ["--model", full]
+    elif exe.startswith("codex") and "exec" in cmd:
+        for flag in ("-m", "--model"):
+            while flag in cmd:
+                i = cmd.index(flag)
+                del cmd[i:i + 2]
+        for i in [i for i, c in enumerate(cmd) if c.startswith("model_reasoning_effort=")][::-1]:
+            del cmd[i - 1 if i and cmd[i - 1] == "-c" else i:i + 1]
+        i = cmd.index("exec") + 1
+        cmd[i:i] = ["-m", model] + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
+    return cmd
 
 
 async def main() -> None:
@@ -254,6 +293,8 @@ async def main() -> None:
         if a.engine == "manual" and not a.cmd:
             return await think_manual(prompt, cwd, turn.get("agentName", a.user))
         cmd = work_cli if turn.get("mode") in ("task", "handoff") else cli
+        if cmd and turn.get("model"):
+            cmd = with_model(cmd, turn["model"], turn.get("effort", ""))
         if cmd and a.pty:
             return await think_pty([c.strip('"') for c in cmd], prompt, cwd)
         if cmd:
@@ -283,7 +324,7 @@ async def main() -> None:
             if not token:
                 token, name = login(base, a.user, password)
                 print(f"Đã đăng nhập: {name}")
-            async with websockets.connect(f"{ws_base}/ws?agentToken={token}") as ws:
+            async with ws_connect(f"{ws_base}/ws?agentToken={token}") as ws:
                 tasks: dict[str, asyncio.Task] = {}
 
                 async def answer(turn: dict) -> None:
@@ -291,9 +332,10 @@ async def main() -> None:
                         text = await think(turn)
                     except asyncio.CancelledError:
                         raise
-                    except Exception as e:  # in lỗi ra màn hình rồi bỏ lượt
+                    except Exception as e:  # in lỗi ra màn hình và báo lên app (app hiện "X gặp lỗi: ...")
                         print("Lỗi:", e)
-                        text = "[PASS]"
+                        await ws.send(json.dumps({"type": "reply", "turnId": turn["turnId"], "error": str(e)[:300] or type(e).__name__}))
+                        return
                     await ws.send(json.dumps({"type": "reply", "turnId": turn["turnId"], "text": text}))
 
                 async for raw in ws:
